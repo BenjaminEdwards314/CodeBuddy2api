@@ -2936,7 +2936,7 @@
                                             <i class="fas fa-hand-pointer"></i>
                                         </button>` : ''
                                     }
-                                    <button class="btn btn-success" onclick="testCredential(${index})" title="测试凭证">
+                                    <button class="btn btn-success" onclick="testCredential(${index}, this)" title="测试凭证">
                                         <i class="fas fa-check"></i>
                                     </button>
                                     <button class="btn btn-danger" onclick="deleteCredential(${index})" title="删除凭证">
@@ -2993,7 +2993,7 @@
                             <button class="btn btn-warning" onclick="selectCredential(${index})" title="手动选择此凭证">
                                 <i class="fas fa-hand-pointer"></i> 选择
                             </button>
-                            <button class="btn btn-success" onclick="testCredential(${index})">
+                            <button class="btn btn-success" onclick="testCredential(${index}, this)">
                                 <i class="fas fa-check"></i> 测试
                             </button>
                         </div>
@@ -3187,40 +3187,61 @@
             }
         }
 
-        async function testCredential(index) {
+        // 单条凭证测试：拿这条凭证真跑一次对话，拿到正常输出就是绿，否则红。
+        //
+        // 注意不能用 /codebuddy/v1/chat/completions 来测：那个接口按轮换规则取
+        // 凭证，测到的未必是用户点的那一条（旧实现就是这样，属于测错对象）。
+        // 这里用按 index 精确校验的接口，结果直接写回灯。
+        async function testCredential(index, btn) {
+            const cred = credentialsCache[index];
+            if (!cred) return;
+
+            const original = btn ? btn.innerHTML : '';
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+            }
             showNotification(`正在测试凭证 #${index + 1}...`, 'info');
-            
-            // 找到要测试的凭证的原始数据
-            const originalCred = credentialsCache[index];
-            if (!originalCred) return;
 
             try {
-                const response = await fetch('/codebuddy/v1/chat/completions', {
+                const response = await fetch('/codebuddy/v1/credentials/verify', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify({
-                        // 在后端，token管理器是轮换的，我们无法直接指定用哪个token
-                        // 所以这里的测试实际上是测试下一个将被轮换到的token
-                        // 为了更精确，理想的后端应该有一个专门的测试接口
-                        // 但在当前架构下，这是最好的模拟
-                        model: 'claude-4.0',
-                        messages: [{ role: 'user', content: 'test' }],
-                        max_tokens: 1
-                    })
+                    body: JSON.stringify({ index })
                 });
-                
-                if (response.ok) {
-                    showNotification(`凭证 #${index + 1} 测试成功！ ✓`, 'success');
-                    credentialsCache[index].status = 'valid';
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.detail || `HTTP ${response.status}`);
+                }
+
+                const result = (data.results || [])[0];
+                if (!result) {
+                    throw new Error(data.message || '未返回测试结果');
+                }
+
+                // 写回检测结果，灯立刻反映真实状态
+                const results = loadVerifyResults();
+                results[credVerifyKey(cred)] = {
+                    valid: !!result.valid,
+                    reason: result.reason || '',
+                    checked_at: result.checked_at || Math.floor(Date.now() / 1000)
+                };
+                saveVerifyResults(results);
+
+                if (result.valid) {
+                    const out = result.sample ? `：${result.sample}` : '';
+                    showNotification(`✅ 凭证 #${index + 1} 正常输出${out}`, 'success', 8000);
                 } else {
-                     showNotification(`凭证 #${index + 1} 无效或已过期 ✗`, 'error');
-                    credentialsCache[index].status = 'invalid';
+                    showNotification(`❌ 凭证 #${index + 1} 不可用 — ${result.reason || '无输出'}`, 'error', 9000);
                 }
             } catch (error) {
-                showNotification(`网络错误: ${error.message}`, 'error');
-                credentialsCache[index].status = 'invalid';
+                showNotification(`❌ 凭证 #${index + 1} 测试失败：${error.message}`, 'error', 9000);
             } finally {
-                // 重新渲染列表以更新图标
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = original;
+                }
                 displayCredentials();
             }
         }

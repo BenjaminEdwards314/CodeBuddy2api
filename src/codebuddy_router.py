@@ -1124,15 +1124,38 @@ async def _probe_credential(cred: Dict[str, Any], model: str) -> Dict[str, Any]:
             latency_ms = int((time.time() - started) * 1000)
 
             if status == 200:
-                # 流式响应：有 data: 行即视为握手成功并拿到内容
+                # 把流式响应里的正文拼出来：界面上「有正常输出」需要一个真实的
+                # 模型回复作为证据，而不是只看 HTTP 200。
                 text = body.decode("utf-8", "replace")
-                got = any(
-                    line.startswith("data: ") and line[6:].strip() not in ("", "[DONE]")
-                    for line in text.splitlines()
-                )
+                sample = ""
+                reasoning_only = ""
+                for line in text.splitlines():
+                    if not line.startswith("data: "):
+                        continue
+                    chunk = line[6:].strip()
+                    if chunk in ("", "[DONE]"):
+                        continue
+                    try:
+                        obj = json.loads(chunk)
+                        delta = (obj.get("choices") or [{}])[0].get("delta") or {}
+                        piece = delta.get("content") or ""
+                        if piece:
+                            sample += piece
+                        elif delta.get("reasoning_content"):
+                            # 推理模型先流 reasoning_content，content 可能一直为空；
+                            # 有推理输出同样说明"模型真的答了"。
+                            reasoning_only += delta["reasoning_content"]
+                        if len(sample) >= 40:
+                            break
+                    except Exception:
+                        continue
+                if not sample and reasoning_only:
+                    sample = reasoning_only
+                sample = sample.strip()[:40]
                 return {
                     "valid": True,
-                    "reason": "OK（已收到模型响应）" if got else "OK（200，本次无文本内容）",
+                    "reason": "OK（已收到正常输出）" if sample else "OK（200，但本次无文本输出）",
+                    "sample": sample,
                     "latency_ms": latency_ms,
                 }
 
