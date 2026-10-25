@@ -990,8 +990,12 @@ async def delete_credential(request: Request, _token: str = Depends(authenticate
 
 # 单条凭证的校验超时：比整条对话的 300s 短得多，避免界面长时间等待。
 _VERIFY_TIMEOUT = 20.0
-# 用于校验的模型：与 verify_tokens.py 相同，取配置列表里的常见值。
-_VERIFY_MODEL_FALLBACK = "deepseek-v4-flash"
+
+# 用于校验的模型候选：不同账号/区域可用的模型并不一致，同一个凭证可能
+# 「hy3 能用、deepseek-v4-flash 报模型不存在」。只用单个模型探测会把好凭证
+# 误判成红灯，所以按顺序回退试探，拿到一个确定结论就停。
+_VERIFY_MODEL_FALLBACKS = ("deepseek-v4-flash", "hy3", "glm-5.3", "auto")
+_VERIFY_MAX_MODEL_TRIES = 3
 
 
 def _verify_host_for(cred: Dict[str, Any]) -> str:
@@ -1010,18 +1014,18 @@ def _verify_host_for(cred: Dict[str, Any]) -> str:
     return str(get_codebuddy_api_endpoint()).rstrip("/")
 
 
-def _verify_model_name() -> str:
-    """选一个用于校验的模型；配置列表里没有就用固定回退值。"""
+def _verify_model_candidates() -> List[str]:
+    """按优先级给出用于探测的模型列表：先用配置里的，再补已知可用的兜底。"""
     try:
-        models = get_available_models_list()
-        if models:
-            for preferred in (_VERIFY_MODEL_FALLBACK, "auto"):
-                if preferred in models:
-                    return preferred
-            return models[0]
+        configured = list(get_available_models_list())
     except Exception:
-        pass
-    return _VERIFY_MODEL_FALLBACK
+        configured = []
+
+    ordered: List[str] = []
+    for name in configured + list(_VERIFY_MODEL_FALLBACKS):
+        if name and name not in ordered:
+            ordered.append(name)
+    return ordered[:_VERIFY_MAX_MODEL_TRIES]
 
 
 def _extract_error_message(parsed: Any) -> str:
@@ -1055,15 +1059,18 @@ def _extract_error_message(parsed: Any) -> str:
     return ""
 
 
-async def _verify_one_credential(cred: Dict[str, Any], model: str) -> Dict[str, Any]:
-    """真打一次流式 chat 请求判断凭证是否可用。
+async def _probe_credential(cred: Dict[str, Any], model: str) -> Dict[str, Any]:
+    """用指定模型真打一次流式 chat 请求。
 
-    返回 {valid, reason, latency_ms}。判定口径：
-      200 且有内容                    -> 可用
+    返回 {valid, reason, latency_ms, retry}：
+      retry=True 表示这次结论只说明「这个模型不行」，换模型可能可用，
+      调用方应继续试探，而不是直接判红。
+    判定口径：
+      200                             -> 可用
       401 / 403                       -> 不可用（过期/吊销/封号）
-      429 「Credits exhausted」       -> 不可用（额度用尽，token 本身没坏）
+      429 「Credits exhausted」       -> 该模型额度用尽，换模型再试
       429 其他（普通限流）            -> 可用，只是临时降速
-      400 涉及模型不可用              -> 可用（鉴权已通过，只是探测模型不支持）
+      400 涉及模型不可用              -> 换模型再试
       400 其他                        -> 无法确认，按不可用处理（不报假绿灯）
       5xx / 超时 / 网络异常            -> 不可用，附原因
     """
@@ -1073,18 +1080,32 @@ async def _verify_one_credential(cred: Dict[str, Any], model: str) -> Dict[str, 
 
     host = _verify_host_for(cred)
     url = f"{host}/v2/chat/completions"
+
+    # 请求必须和真实代理一致，否则会把「请求被网关拒」误判成「凭证坏了」：
+    #   - 上游要求至少 2 条消息，单条 user 会被拒（400 request illegal）
+    #   - header 走同一套生成逻辑，避免缺 X-Domain / X-Product 被判非官方客户端
     payload = {
         "model": model,
-        "messages": [{"role": "user", "content": "回复：ok"}],
+        "messages": [
+            {"role": "system", "content": "You are a helpful assistant."},
+            {"role": "user", "content": "回复：ok"},
+        ],
         "max_tokens": 8,
         "stream": True,
     }
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json",
-        "Accept": "text/event-stream",
-        "User-Agent": "codebuddy2api-verify",
-    }
+    try:
+        headers = codebuddy_api_client.generate_codebuddy_headers(
+            auth={"type": "bearer", "bearer_token": token},
+            user_id=cred.get("user_id"),
+            base_url=host,
+        )
+    except Exception:
+        # 生成头失败时退回最小集合，至少还能给出结论而不是直接崩。
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        }
+    headers["Accept"] = "text/event-stream"
 
     started = time.time()
     client = await get_http_client()
@@ -1126,16 +1147,18 @@ async def _verify_one_credential(cred: Dict[str, Any], model: str) -> Dict[str, 
                 #   普通限流只是临时降速，token 本身有效                   -> 绿灯
                 low = detail.lower()
                 if "14018" in detail or "credits" in low or "exhausted" in low or "额度" in detail:
-                    return {"valid": False, "reason": f"不可用：额度已耗尽（429）{detail[:60]}", "latency_ms": latency_ms}
+                    return {"valid": False, "reason": f"该模型额度已耗尽（429）{detail[:60]}",
+                            "latency_ms": latency_ms, "retry": True}
                 return {"valid": True, "reason": "可用，但当前被限流（429）", "latency_ms": latency_ms}
             if status == 400:
                 # 无效 token 上游返回 401/403；能走到 400 说明鉴权这一层已经过了。
                 # 但要区分两种 400：
-                #   「model ... service info not found」= 只是探测模型不可用 -> 凭证可用
+                #   「model ... service info not found」= 只是探测模型不可用 -> 换模型再试
                 #   其余（如 request illegal）无法确认凭证可用 -> 不报绿，避免假绿灯
                 low = detail.lower()
                 if "model" in low or "service info" in low or "11102" in detail:
-                    return {"valid": True, "reason": f"可用（鉴权通过；探测模型不可用：{detail[:60]}）", "latency_ms": latency_ms}
+                    return {"valid": False, "reason": f"该模型不可用（{detail[:60]}）",
+                            "latency_ms": latency_ms, "retry": True}
                 return {"valid": False, "reason": f"无法确认可用性（400：{detail[:80]}）", "latency_ms": latency_ms}
             return {"valid": False, "reason": f"HTTP {status}：{detail[:100]}", "latency_ms": latency_ms}
 
@@ -1143,6 +1166,39 @@ async def _verify_one_credential(cred: Dict[str, Any], model: str) -> Dict[str, 
         return {"valid": False, "reason": f"校验超时（>{_VERIFY_TIMEOUT:.0f}s）", "latency_ms": int((time.time() - started) * 1000)}
     except Exception as exc:
         return {"valid": False, "reason": f"{type(exc).__name__}: {exc}", "latency_ms": int((time.time() - started) * 1000)}
+
+
+async def _verify_one_credential(cred: Dict[str, Any], models: List[str]) -> Dict[str, Any]:
+    """按模型候选依次试探，直到拿到确定结论。
+
+    为什么要多个模型：不同账号/区域开放的模型不同。曾遇到同一凭证
+    「hy3 返回 200、deepseek-v4-flash 报 model service info not found」，
+    单模型探测会把它误判成红灯。这里只在 retry=True（模型层面的问题）
+    时才换下一个模型；401/403 这类确定结论立即返回。
+    """
+    if not models:
+        models = [_VERIFY_MODEL_FALLBACKS[0]]
+
+    attempts: List[str] = []
+    last: Dict[str, Any] = {}
+    for model in models:
+        outcome = await _probe_credential(cred, model)
+        last = outcome
+        if not outcome.get("retry"):
+            outcome["model"] = model
+            if attempts:
+                # 前面的模型不可用，但换模型成功了，说明凭证本身可用。
+                outcome["reason"] = f"{outcome['reason']}（{len(attempts)} 个模型不可用，改用 {model}）"
+            return outcome
+        attempts.append(f"{model}: {outcome.get('reason', '')}")
+
+    # 所有候选模型都不可用：凭证本身可能是好的，只是当前没有可用模型。
+    return {
+        "valid": False,
+        "reason": "所有探测模型均不可用 — " + "；".join(attempts)[:160],
+        "latency_ms": last.get("latency_ms", 0),
+        "model": models[-1] if models else "",
+    }
 
 
 @router.post("/v1/credentials/verify", summary="Verify credential usability against upstream")
@@ -1173,11 +1229,11 @@ async def verify_credentials(request: Request, _token: str = Depends(authenticat
         else:
             targets = list(zip(range(len(all_creds)), all_creds, infos))
 
-        model = _verify_model_name()
+        models = _verify_model_candidates()
         results = []
         # 串行执行：并行打 N 条上游容易被限流，也会让 429 结果互相污染。
         for i, cred, info in targets:
-            outcome = await _verify_one_credential(cred, model)
+            outcome = await _verify_one_credential(cred, models)
             results.append({
                 "index": i,
                 "filename": info.get("filename"),
@@ -1187,7 +1243,7 @@ async def verify_credentials(request: Request, _token: str = Depends(authenticat
             })
 
         logger.info(f"凭证校验完成: {sum(1 for r in results if r['valid'])}/{len(results)} 可用")
-        return {"results": results, "model": model}
+        return {"results": results, "models": models}
 
     except HTTPException:
         raise
