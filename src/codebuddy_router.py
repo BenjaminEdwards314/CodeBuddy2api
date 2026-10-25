@@ -978,3 +978,219 @@ async def delete_credential(request: Request, _token: str = Depends(authenticate
     except Exception as e:
         logger.error(f"删除凭证失败: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# --------------------------------------------------------------------------
+# 凭证可用性校验
+#
+# 界面上的「剩余 27d 23h」是 created_at + expires_in 的本地算术，完全不联网。
+# token 被吊销、封号、限额用尽时，那个数字依然好看。唯一可信的判断是拿 token
+# 真打一次上游 API —— 这段逻辑与仓库根目录的 verify_tokens.py 保持一致。
+# --------------------------------------------------------------------------
+
+# 单条凭证的校验超时：比整条对话的 300s 短得多，避免界面长时间等待。
+_VERIFY_TIMEOUT = 20.0
+# 用于校验的模型：与 verify_tokens.py 相同，取配置列表里的常见值。
+_VERIFY_MODEL_FALLBACK = "deepseek-v4-flash"
+
+
+def _verify_host_for(cred: Dict[str, Any]) -> str:
+    """按凭证自身 domain 选校验域名。
+
+    令牌与区域绑定：国内账号的 token 打到 www.codebuddy.cn 会得到无意义的
+    401/403，从而把有效凭证误判为无效。所以必须用凭证自己的 domain。
+    """
+    from config import get_codebuddy_api_endpoint
+
+    domain = str(cred.get("domain") or "").strip()
+    if domain:
+        if not domain.startswith("http"):
+            domain = f"https://{domain}"
+        return domain.rstrip("/")
+    return str(get_codebuddy_api_endpoint()).rstrip("/")
+
+
+def _verify_model_name() -> str:
+    """选一个用于校验的模型；配置列表里没有就用固定回退值。"""
+    try:
+        models = get_available_models_list()
+        if models:
+            for preferred in (_VERIFY_MODEL_FALLBACK, "auto"):
+                if preferred in models:
+                    return preferred
+            return models[0]
+    except Exception:
+        pass
+    return _VERIFY_MODEL_FALLBACK
+
+
+def _extract_error_message(parsed: Any) -> str:
+    """从上游的多种错误结构里取出人话信息。
+
+    不同区域的返回结构不一致，见过这几种：
+      {"msg": "..."}                        / {"error_msg": "..."}
+      {"error": {"message": "..."}}         / {"error": {"data": {"msg": "..."}}}
+    直接 str(parsed) 会把整段 JSON 塞进界面的提示里，所以逐层取。
+    """
+    if not isinstance(parsed, dict):
+        return ""
+    for key in ("msg", "message", "error_msg", "detail"):
+        value = parsed.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    err = parsed.get("error")
+    if isinstance(err, dict):
+        for key in ("msg", "message", "error_msg"):
+            value = err.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        data = err.get("data")
+        if isinstance(data, dict):
+            for key in ("msg", "message"):
+                value = data.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+    elif isinstance(err, str) and err.strip():
+        return err.strip()
+    return ""
+
+
+async def _verify_one_credential(cred: Dict[str, Any], model: str) -> Dict[str, Any]:
+    """真打一次流式 chat 请求判断凭证是否可用。
+
+    返回 {valid, reason, latency_ms}。判定口径：
+      200 且有内容                    -> 可用
+      401 / 403                       -> 不可用（过期/吊销/封号）
+      429 「Credits exhausted」       -> 不可用（额度用尽，token 本身没坏）
+      429 其他（普通限流）            -> 可用，只是临时降速
+      400 涉及模型不可用              -> 可用（鉴权已通过，只是探测模型不支持）
+      400 其他                        -> 无法确认，按不可用处理（不报假绿灯）
+      5xx / 超时 / 网络异常            -> 不可用，附原因
+    """
+    token = cred.get("bearer_token") or ""
+    if not token:
+        return {"valid": False, "reason": "没有 bearer_token", "latency_ms": 0}
+
+    host = _verify_host_for(cred)
+    url = f"{host}/v2/chat/completions"
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": "回复：ok"}],
+        "max_tokens": 8,
+        "stream": True,
+    }
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+        "Accept": "text/event-stream",
+        "User-Agent": "codebuddy2api-verify",
+    }
+
+    started = time.time()
+    client = await get_http_client()
+    try:
+        async with client.stream(
+            "POST", url, json=payload, headers=headers, timeout=_VERIFY_TIMEOUT
+        ) as resp:
+            status = resp.status_code
+            body = await resp.aread()
+            latency_ms = int((time.time() - started) * 1000)
+
+            if status == 200:
+                # 流式响应：有 data: 行即视为握手成功并拿到内容
+                text = body.decode("utf-8", "replace")
+                got = any(
+                    line.startswith("data: ") and line[6:].strip() not in ("", "[DONE]")
+                    for line in text.splitlines()
+                )
+                return {
+                    "valid": True,
+                    "reason": "OK（已收到模型响应）" if got else "OK（200，本次无文本内容）",
+                    "latency_ms": latency_ms,
+                }
+
+            detail = ""
+            try:
+                parsed = json.loads(body.decode("utf-8", "replace"))
+                detail = _extract_error_message(parsed) or str(parsed)[:120]
+            except Exception:
+                detail = body.decode("utf-8", "replace")[:120]
+
+            if status == 401:
+                return {"valid": False, "reason": "无效：401 未授权（token 过期或被吊销）", "latency_ms": latency_ms}
+            if status == 403:
+                return {"valid": False, "reason": "无效：403 被拒绝（可能封号或无权访问）", "latency_ms": latency_ms}
+            if status == 429:
+                # 同为 429，语义可能完全不同：
+                #   「Credits exhausted」(code 14018) 是额度用尽，实际不可用 -> 红灯
+                #   普通限流只是临时降速，token 本身有效                   -> 绿灯
+                low = detail.lower()
+                if "14018" in detail or "credits" in low or "exhausted" in low or "额度" in detail:
+                    return {"valid": False, "reason": f"不可用：额度已耗尽（429）{detail[:60]}", "latency_ms": latency_ms}
+                return {"valid": True, "reason": "可用，但当前被限流（429）", "latency_ms": latency_ms}
+            if status == 400:
+                # 无效 token 上游返回 401/403；能走到 400 说明鉴权这一层已经过了。
+                # 但要区分两种 400：
+                #   「model ... service info not found」= 只是探测模型不可用 -> 凭证可用
+                #   其余（如 request illegal）无法确认凭证可用 -> 不报绿，避免假绿灯
+                low = detail.lower()
+                if "model" in low or "service info" in low or "11102" in detail:
+                    return {"valid": True, "reason": f"可用（鉴权通过；探测模型不可用：{detail[:60]}）", "latency_ms": latency_ms}
+                return {"valid": False, "reason": f"无法确认可用性（400：{detail[:80]}）", "latency_ms": latency_ms}
+            return {"valid": False, "reason": f"HTTP {status}：{detail[:100]}", "latency_ms": latency_ms}
+
+    except httpx.TimeoutException:
+        return {"valid": False, "reason": f"校验超时（>{_VERIFY_TIMEOUT:.0f}s）", "latency_ms": int((time.time() - started) * 1000)}
+    except Exception as exc:
+        return {"valid": False, "reason": f"{type(exc).__name__}: {exc}", "latency_ms": int((time.time() - started) * 1000)}
+
+
+@router.post("/v1/credentials/verify", summary="Verify credential usability against upstream")
+async def verify_credentials(request: Request, _token: str = Depends(authenticate)):
+    """校验凭证是否真的可用。
+
+    body: {"index": 3} 只校验某一条；不传 index 则校验全部。
+    只读 get_all_credentials()，不触碰轮换指针，因此不会影响「当前使用」。
+    """
+    try:
+        try:
+            data = await request.json()
+        except Exception:
+            data = {}
+        index = data.get("index")
+        if index is not None and not isinstance(index, int):
+            raise HTTPException(status_code=422, detail="index 必须是整数")
+
+        all_creds = codebuddy_token_manager.get_all_credentials()
+        infos = codebuddy_token_manager.get_credentials_info()
+        if not all_creds:
+            return {"results": [], "model": None, "message": "凭证池为空"}
+
+        if index is not None:
+            if index < 0 or index >= len(all_creds):
+                raise HTTPException(status_code=400, detail=f"无效的凭证序号: {index}")
+            targets = [(index, all_creds[index], infos[index])]
+        else:
+            targets = list(zip(range(len(all_creds)), all_creds, infos))
+
+        model = _verify_model_name()
+        results = []
+        # 串行执行：并行打 N 条上游容易被限流，也会让 429 结果互相污染。
+        for i, cred, info in targets:
+            outcome = await _verify_one_credential(cred, model)
+            results.append({
+                "index": i,
+                "filename": info.get("filename"),
+                "domain": info.get("domain"),
+                "checked_at": int(time.time()),
+                **outcome,
+            })
+
+        logger.info(f"凭证校验完成: {sum(1 for r in results if r['valid'])}/{len(results)} 可用")
+        return {"results": results, "model": model}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"凭证校验失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))

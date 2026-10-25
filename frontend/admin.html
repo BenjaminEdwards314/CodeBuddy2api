@@ -428,6 +428,45 @@
             background: linear-gradient(135deg, var(--secondary-color), #475569);
         }
 
+        /* 凭证可用性状态灯：绿=可用，红=不可用。
+           颜色只表达「能不能用」，是否经过真实校验看 title 里的说明。 */
+        .cred-lamp {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            display: inline-block;
+            flex-shrink: 0;
+            vertical-align: middle;
+        }
+
+        .cred-lamp.ok {
+            background: var(--success-color);
+            box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+        }
+
+        .cred-lamp.bad {
+            background: var(--error-color);
+            box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.18);
+        }
+
+        /* 正在校验时的呼吸效果 */
+        .cred-lamp.checking {
+            background: var(--warning-color, #f59e0b);
+            animation: credLampPulse 1s ease-in-out infinite;
+        }
+
+        @keyframes credLampPulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.3; }
+        }
+
+        .cred-lamp-note {
+            font-size: 0.72rem;
+            color: var(--secondary-color);
+            margin-left: 0.35rem;
+            font-weight: 400;
+        }
+
         .credential-info {
             flex: 1;
             min-width: 0;
@@ -1731,6 +1770,10 @@
                             <button id="rotationToggleBtn" class="btn btn-secondary" onclick="toggleAutoRotation()" style="margin-right: 0.5rem;">
                                 <i class="fas fa-ban"></i> 恢复自动轮换
                             </button>
+                            <button id="verifyAllBtn" class="btn btn-secondary" onclick="verifyAllCredentials()" style="margin-right: 0.5rem;"
+                                    title="拿每条凭证真打一次上游 API，判断是否真的可用（会消耗极少量额度）">
+                                <i class="fas fa-vial"></i> 全部检测
+                            </button>
                             <button id="silentRefreshBtn" class="btn btn-secondary" onclick="silentRefreshAll()" style="margin-right: 0.5rem;"
                                     title="用 refresh_token 静默换新，无需重新登录">
                                 <i class="fas fa-key"></i> 静默续期
@@ -2657,6 +2700,134 @@
             updateRotationToggleButton(data);
         }
 
+        // ---- 凭证可用性状态灯 ----
+        // 判定分两层：
+        //   1. 页面加载先按本地数据判断（未过期且有 token -> 绿），零成本；
+        //   2. 点「全部检测」后拿真实上游校验结果覆盖，并记住检测时间。
+        // 本地判断会骗人（token 被吊销/封号时数字依然好看），所以 title 里
+        // 必须写清楚这条结论是怎么来的。
+        const VERIFY_STORE_KEY = 'credVerifyResults';
+        // 批量检测进行中：所有灯显示为「检测中」的脉冲状态。
+        let verifyInProgress = false;
+
+        function credVerifyKey(cred) {
+            // 文件名 + 过期时间作为 key：续期或换了凭证，旧结果自动失效。
+            return `${cred.filename || ''}|${cred.expires_at || ''}`;
+        }
+
+        function loadVerifyResults() {
+            try {
+                return JSON.parse(localStorage.getItem(VERIFY_STORE_KEY) || '{}') || {};
+            } catch (e) {
+                return {};
+            }
+        }
+
+        function saveVerifyResults(results) {
+            try {
+                localStorage.setItem(VERIFY_STORE_KEY, JSON.stringify(results));
+            } catch (e) {
+                // localStorage 不可用（隐私模式等）时忽略，只在本次会话内有效
+            }
+        }
+
+        // 返回 {state: 'ok'|'bad', title: string, note: string}
+        function credLampInfo(cred) {
+            const stored = loadVerifyResults()[credVerifyKey(cred)];
+            const checked = (stored && stored.checked_at)
+                ? new Date(stored.checked_at * 1000).toLocaleTimeString()
+                : null;
+
+            if (stored && typeof stored.valid === 'boolean') {
+                return {
+                    state: stored.valid ? 'ok' : 'bad',
+                    title: `真实检测：${stored.valid ? '可用' : '不可用'} — ${stored.reason || ''}` +
+                           (checked ? `（检测于 ${checked}）` : ''),
+                    note: checked ? `检测于 ${checked}` : '已检测'
+                };
+            }
+
+            // 还没有真实检测结果，退回本地判断
+            const localBad = cred.is_expired || !cred.has_token;
+            return {
+                state: localBad ? 'bad' : 'ok',
+                title: localBad
+                    ? `本地判断：${!cred.has_token ? '缺少 token' : '已过期'}`
+                    : '本地判断：未过期且 token 存在（尚未向上游验证，点「全部检测」获取真实结果）',
+                note: '未验证'
+            };
+        }
+
+        function renderLamp(cred) {
+            if (verifyInProgress) {
+                return `<span class="cred-lamp checking" title="正在向上游校验…"></span>` +
+                       `<span class="cred-lamp-note">检测中</span>`;
+            }
+            const info = credLampInfo(cred);
+            return `<span class="cred-lamp ${info.state}" title="${escapeHtml(info.title)}"></span>` +
+                   `<span class="cred-lamp-note">${escapeHtml(info.note)}</span>`;
+        }
+
+        async function verifyAllCredentials() {
+            const btn = document.getElementById('verifyAllBtn');
+            const original = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 检测中...';
+
+            // 先把所有灯置为「检测中」
+            try {
+                const stored = loadVerifyResults();
+                credentialsCache.forEach(c => { delete stored[credVerifyKey(c)]; });
+                saveVerifyResults(stored);
+                verifyInProgress = true;
+                displayCredentials();
+
+                const response = await fetch('/codebuddy/v1/credentials/verify', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({})
+                });
+                const data = await response.json();
+
+                if (!response.ok) {
+                    showNotification(`检测失败: ${data.detail || response.status}`, 'error');
+                    return;
+                }
+
+                if (!data.results || !data.results.length) {
+                    showNotification('凭证池为空，无可检测的凭证', 'warning');
+                    return;
+                }
+
+                // 按 index 映射回凭证，存到 localStorage
+                const results = loadVerifyResults();
+                data.results.forEach(r => {
+                    const cred = credentialsCache[r.index];
+                    if (!cred) return;
+                    results[credVerifyKey(cred)] = {
+                        valid: !!r.valid,
+                        reason: r.reason || '',
+                        checked_at: r.checked_at || Math.floor(Date.now() / 1000)
+                    };
+                });
+                saveVerifyResults(results);
+
+                const okCount = data.results.filter(r => r.valid).length;
+                const badCount = data.results.length - okCount;
+                showNotification(
+                    `检测完成：${okCount} 个可用，${badCount} 个不可用`,
+                    badCount ? 'warning' : 'success'
+                );
+            } catch (error) {
+                showNotification(`检测网络错误: ${error.message}`, 'error');
+            } finally {
+                verifyInProgress = false;
+                displayCredentials();
+                btn.disabled = false;
+                btn.innerHTML = original;
+            }
+        }
+
         function displayCredentials() {
             const credentialsList = document.getElementById('credentialsList');
             // 分组渲染：按邮箱或用户ID分组，添加删除按钮
@@ -2737,6 +2908,7 @@
                                 <div class="credential-info">
                                     <div class="credential-header">
                                         <div class="credential-title">凭证 #${index + 1}</div>
+                                        ${renderLamp(cred)}
                                         ${selectedBadge}
                                     </div>
                                     <div class="credential-meta">
