@@ -994,7 +994,11 @@ _VERIFY_TIMEOUT = 20.0
 # 用于校验的模型候选：不同账号/区域可用的模型并不一致，同一个凭证可能
 # 「hy3 能用、deepseek-v4-flash 报模型不存在」。只用单个模型探测会把好凭证
 # 误判成红灯，所以按顺序回退试探，拿到一个确定结论就停。
-_VERIFY_MODEL_FALLBACKS = ("deepseek-v4-flash", "hy3", "glm-5.3", "auto")
+# 探测只用「已知在多个账号/区域都能跑通」的模型。配置里的模型列表只是用户
+# 允许客户端调用的范围，不代表每个账号都开通了 —— 实测有的配置以
+# deepseek-v3 / deepseek-r1 开头，用它们探测会整片返回 500/模型不存在，
+# 把好凭证全判成红灯。所以兜底模型优先，配置里的排在后面补位。
+_VERIFY_MODEL_FALLBACKS = ("hy3", "auto", "glm-5.3", "deepseek-v4-flash")
 _VERIFY_MAX_MODEL_TRIES = 3
 
 
@@ -1022,7 +1026,9 @@ def _verify_model_candidates() -> List[str]:
         configured = []
 
     ordered: List[str] = []
-    for name in configured + list(_VERIFY_MODEL_FALLBACKS):
+    # 兜底模型排在最前：它们已在多个账号/区域验证可跑通，用它探测最能
+    # 反映「凭证本人是否可用」；配置里的模型只作为补位。
+    for name in list(_VERIFY_MODEL_FALLBACKS) + configured:
         if name and name not in ordered:
             ordered.append(name)
     return ordered[:_VERIFY_MAX_MODEL_TRIES]
@@ -1160,7 +1166,8 @@ async def _probe_credential(cred: Dict[str, Any], model: str) -> Dict[str, Any]:
                     return {"valid": False, "reason": f"该模型不可用（{detail[:60]}）",
                             "latency_ms": latency_ms, "retry": True}
                 return {"valid": False, "reason": f"无法确认可用性（400：{detail[:80]}）", "latency_ms": latency_ms}
-            return {"valid": False, "reason": f"HTTP {status}：{detail[:100]}", "latency_ms": latency_ms}
+            return {"valid": False, "reason": f"HTTP {status}：{detail[:100]}",
+                    "latency_ms": latency_ms, "retry": status >= 500}
 
     except httpx.TimeoutException:
         return {"valid": False, "reason": f"校验超时（>{_VERIFY_TIMEOUT:.0f}s）", "latency_ms": int((time.time() - started) * 1000)}
@@ -1220,7 +1227,7 @@ async def verify_credentials(request: Request, _token: str = Depends(authenticat
         all_creds = codebuddy_token_manager.get_all_credentials()
         infos = codebuddy_token_manager.get_credentials_info()
         if not all_creds:
-            return {"results": [], "model": None, "message": "凭证池为空"}
+            return {"results": [], "models": [], "message": "凭证池为空"}
 
         if index is not None:
             if index < 0 or index >= len(all_creds):
