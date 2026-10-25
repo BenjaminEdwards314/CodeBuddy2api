@@ -514,6 +514,19 @@
             font-size: 0.8rem;
         }
 
+        /* 按钮内联转圈：宽高写死，不继承字体大小，也不会被外部规则撑大。
+           凭证列表里点「测试」时用它替换图标，保证按钮尺寸不变。 */
+        .btn-inline-spinner {
+            width: 13px;
+            height: 13px;
+            border: 2px solid rgba(255, 255, 255, 0.45);
+            border-top-color: #ffffff;
+            border-radius: 50%;
+            display: inline-block;
+            box-sizing: border-box;
+            animation: spin 0.8s linear infinite;
+        }
+
         /* 凭证分组 */
         .credential-group {
             margin-bottom: 1.5rem;
@@ -2547,6 +2560,10 @@
         // 凭证管理功能
         async function loadCredentials() {
             const credentialsList = document.getElementById('credentialsList');
+            // 初始标记里带着 class="loading"，渲染真实内容前必须摘掉：
+            // 否则 `.loading i.fa-spinner { font-size: 2rem }` 会命中列表里所有
+            // spinner 图标，把按钮里的转圈图标撑到 32px，按钮随之变高。
+            credentialsList.classList.remove('loading');
             credentialsList.innerHTML = '<div class="loading"><i class="fas fa-spinner fa-spin"></i><div>加载中...</div></div>';
             
             try {
@@ -3199,7 +3216,10 @@
             const original = btn ? btn.innerHTML : '';
             if (btn) {
                 btn.disabled = true;
-                btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+                // 用固定尺寸的 CSS 转圈，不用 <i class="fa-spinner">：
+                // 字体图标的大小会被外部规则（如 .loading i.fa-spinner）改掉，
+                // 一改就把按钮撑高。这个 span 的宽高写死，不受任何继承影响。
+                btn.innerHTML = '<span class="btn-inline-spinner"></span>';
             }
             showNotification(`正在测试凭证 #${index + 1}...`, 'info');
 
