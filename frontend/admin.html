@@ -368,10 +368,18 @@
             min-height: 100px;
         }
 
-        /* 凭证列表 */
+        /* 凭证列表：分组卡片按左右两列排布 */
         .credential-list {
             display: grid;
-            gap: 0.75rem;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 1rem;
+            /* 每块按自身内容高度排布，不被同行的另一块拉高 */
+            align-items: start;
+        }
+
+        /* 两列布局下，块与块的间距交给 grid 的 gap，去掉原本的 margin-bottom */
+        .credential-list .credential-group {
+            margin-bottom: 0;
         }
 
         .credential-item {
@@ -758,6 +766,10 @@
         @media (max-width: 1024px) {
             .stats-grid {
                 grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+            }
+            /* 窄屏放不下两列，退回单列，避免凭证信息被挤成一团 */
+            .credential-list {
+                grid-template-columns: 1fr;
             }
         }
 
@@ -1465,6 +1477,117 @@
         }
         .test-target .tt-note { color: var(--secondary-color); }
 
+        /* API 测试：模型点选方块（点一下即切换，替代下拉框）· 淡蓝底 + 淡橙选中 */
+        .model-block {
+            --model-blue: #3b82f6;
+            --model-blue-soft: rgba(59, 130, 246, 0.08);
+            --model-blue-mid: rgba(59, 130, 246, 0.16);
+            --model-blue-border: rgba(59, 130, 246, 0.28);
+            --model-blue-text: #1d4ed8;
+
+            --model-pick: #f59e0b;
+            --model-pick-soft: rgba(245, 158, 11, 0.16);
+            --model-pick-text: #b45309;
+        }
+        body.dark .model-block {
+            --model-blue: #60a5fa;
+            --model-blue-soft: rgba(96, 165, 250, 0.12);
+            --model-blue-mid: rgba(96, 165, 250, 0.22);
+            --model-blue-border: rgba(96, 165, 250, 0.32);
+            --model-blue-text: #dbeafe;
+
+            --model-pick: #fbbf24;
+            --model-pick-soft: rgba(251, 191, 36, 0.20);
+            --model-pick-text: #fde68a;
+        }
+        /* 方块宽度随模型名长度自适应，短名字不留空白 */
+        .model-grid {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.55rem;
+        }
+        /* 默认只露出一行，点「展开全部」后显示全部 */
+        .model-grid.collapsed {
+            max-height: var(--model-grid-row, 2.85rem);
+            overflow: hidden;
+        }
+        /* 折叠时顶部没有余量，避免悬停上移被裁掉 */
+        .model-grid.collapsed .model-chip:hover { transform: none; }
+        .model-chip {
+            display: flex; flex: 0 0 auto; align-items: center; gap: 0.45rem;
+            max-width: 100%;
+            padding: 0.62rem 0.75rem;
+            border: 1px solid var(--model-blue-border);
+            border-radius: var(--radius-sm);
+            background: var(--model-blue-soft);
+            color: var(--text-light);
+            font-family: inherit; font-size: 0.87rem; font-weight: 500;
+            text-align: left; cursor: pointer;
+            transition: border-color 0.22s var(--ease), background 0.22s var(--ease),
+                        box-shadow 0.22s var(--ease), transform 0.22s var(--ease);
+        }
+        .model-chip:hover {
+            border-color: var(--model-blue);
+            background: var(--model-blue-mid);
+            box-shadow: var(--shadow-sm);
+            transform: translateY(-1px);
+        }
+        .model-chip:focus-visible {
+            outline: none;
+            border-color: var(--model-blue);
+            box-shadow: 0 0 0 3.5px var(--model-blue-mid);
+        }
+        .model-chip-name {
+            flex: 0 1 auto; min-width: 0;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .model-chip.active {
+            border-color: var(--model-pick);
+            background: var(--model-pick-soft);
+            color: var(--model-pick-text);
+            box-shadow: inset 0 0 0 1px var(--model-pick);
+        }
+        /* 选中态压过 hover 的淡蓝 */
+        .model-chip.active:hover {
+            border-color: var(--model-pick);
+            background: var(--model-pick-soft);
+        }
+        body.dark .model-chip { color: var(--text-dark); }
+        body.dark .model-chip.active { color: var(--model-pick-text); }
+        .model-grid-hint {
+            flex: 1 1 100%;
+            padding: 0.3rem 0;
+            font-size: 0.83rem; color: var(--secondary-color);
+        }
+        .model-current {
+            margin-left: 0.5rem;
+            font-size: 0.82rem; font-weight: 400; color: var(--secondary-color);
+        }
+        .model-grid-foot {
+            display: flex; justify-content: flex-end;
+            margin-top: 0.5rem;
+        }
+        .model-toggle {
+            display: inline-flex; align-items: center; gap: 0.35rem;
+            padding: 0.28rem 0.7rem;
+            border: 1px solid var(--model-blue-border);
+            border-radius: 999px;
+            background: transparent;
+            color: var(--model-blue-text);
+            font-family: inherit; font-size: 0.78rem; font-weight: 500;
+            cursor: pointer;
+            transition: background 0.2s var(--ease), border-color 0.2s var(--ease);
+        }
+        .model-toggle:hover {
+            background: var(--model-blue-soft);
+            border-color: var(--model-blue);
+        }
+        .model-toggle i {
+            font-size: 0.7rem;
+            transition: transform 0.22s var(--ease);
+        }
+        .model-toggle[aria-expanded="true"] i { transform: rotate(180deg); }
+
         .wb-orphan {
             font-size: 0.78rem; color: #b45309; background: rgba(245,158,11,.12);
             border-radius: 0.3rem; padding: 0.35rem 0.55rem; margin-top: 0.5rem;
@@ -1823,10 +1946,22 @@
                         <span>正在识别当前接口...</span>
                     </div>
                     <div class="form-group">
-                        <label class="form-label" for="testModel">模型</label>
-                        <select id="testModel" class="form-input">
-                            <option value="">加载模型中...</option>
-                        </select>
+                        <label class="form-label">模型
+                            <span class="model-current" id="testModelCurrent"></span>
+                        </label>
+                        <div class="model-block">
+                            <div id="testModelGroup" class="model-grid" role="radiogroup" aria-label="模型">
+                                <span class="model-grid-hint">加载模型中…</span>
+                            </div>
+                            <div class="model-grid-foot hidden" id="testModelFoot">
+                                <button type="button" class="model-toggle" id="testModelToggle"
+                                        aria-expanded="false" onclick="toggleTestModelGrid()">
+                                    <span id="testModelToggleText">展开全部</span>
+                                    <i class="fas fa-chevron-down"></i>
+                                </button>
+                            </div>
+                        </div>
+                        <input type="hidden" id="testModel" value="">
                     </div>
                     <div class="form-group">
                         <label class="form-label" for="testMessage">测试消息</label>
@@ -2970,7 +3105,8 @@
                     `;
                 });
 
-                credentialsList.innerHTML = html;
+                // 分组结果包一层 .credential-list：两列布局（左右各一块）由它承载。
+                credentialsList.innerHTML = `<div class="credential-list">${html}</div>`;
                 return;
             }
             
@@ -3306,40 +3442,134 @@
                  <span class="tt-note">· ${label} · ${note} · 需用该实例的访问密码</span></span>`;
         }
 
-        // 从服务端拉取真实模型列表填充下拉框。
+        // 从服务端拉取真实模型列表渲染成可点选方块。
         // 模型列表随账号/上游变化，写死在页面里的选项会失效（例如 auto-chat）。
+        const TEST_MODEL_KEY = 'cb2api.testModel';
+        // 模型方块默认折叠成一行，展开状态在本次会话内保留
+        let testModelExpanded = false;
+
+        function readSavedTestModel() {
+            try { return localStorage.getItem(TEST_MODEL_KEY) || ''; } catch (e) { return ''; }
+        }
+
+        function saveTestModel(id) {
+            try { localStorage.setItem(TEST_MODEL_KEY, id); } catch (e) { /* 隐私模式忽略 */ }
+        }
+
+        // 点选方块即切换：写回隐藏域、刷新高亮、记住选择
+        function selectTestModel(id) {
+            const hidden = document.getElementById('testModel');
+            if (!hidden) return;
+            hidden.value = id || '';
+
+            const group = document.getElementById('testModelGroup');
+            if (group) {
+                group.querySelectorAll('.model-chip').forEach(btn => {
+                    const on = btn.dataset.model === id;
+                    btn.classList.toggle('active', on);
+                    btn.setAttribute('aria-checked', on ? 'true' : 'false');
+                });
+            }
+
+            const current = document.getElementById('testModelCurrent');
+            if (current) current.textContent = id ? `当前：${id}` : '';
+            if (id) saveTestModel(id);
+        }
+
+        function renderTestModels(models) {
+            const group = document.getElementById('testModelGroup');
+            if (!group) return;
+
+            group.innerHTML = models.map(id => `
+                <button type="button" class="model-chip" data-model="${escapeHtml(id)}"
+                        role="radio" aria-checked="false" title="${escapeHtml(id)}">
+                    <span class="model-chip-name">${escapeHtml(id)}</span>
+                </button>`).join('');
+
+            group.querySelectorAll('.model-chip').forEach(btn => {
+                btn.addEventListener('click', () => selectTestModel(btn.dataset.model));
+            });
+
+            syncTestModelLayout();
+        }
+
+        // 用第一行方块的真实高度做折叠高度；同时按行数决定是否显示展开按钮
+        function syncTestModelLayout() {
+            const group = document.getElementById('testModelGroup');
+            const foot = document.getElementById('testModelFoot');
+            const toggle = document.getElementById('testModelToggle');
+            if (!group || !foot || !toggle) return;
+
+            const chips = Array.from(group.querySelectorAll('.model-chip'));
+            if (!chips.length) {
+                foot.classList.add('hidden');
+                group.classList.remove('collapsed');
+                return;
+            }
+
+            const first = chips[0].getBoundingClientRect();
+            // 面板不可见时量不到尺寸：先折叠，等切回来重新渲染时再算
+            if (first.height <= 0) {
+                group.classList.add('collapsed');
+                return;
+            }
+
+            group.style.setProperty('--model-grid-row', Math.round(first.height) + 'px');
+
+            const firstTop = Math.round(first.top);
+            const multiRow = chips.some(c => Math.round(c.getBoundingClientRect().top) > firstTop + 2);
+
+            foot.classList.toggle('hidden', !multiRow);
+            if (!multiRow) testModelExpanded = false;
+            group.classList.toggle('collapsed', multiRow && !testModelExpanded);
+
+            const text = document.getElementById('testModelToggleText');
+            if (text) text.textContent = testModelExpanded ? '收起' : `展开全部（${chips.length}）`;
+            toggle.setAttribute('aria-expanded', testModelExpanded ? 'true' : 'false');
+        }
+
+        function toggleTestModelGrid() {
+            testModelExpanded = !testModelExpanded;
+            syncTestModelLayout();
+        }
+
         async function loadTestModels() {
-            const select = document.getElementById('testModel');
-            if (!select) return;
+            const group = document.getElementById('testModelGroup');
+            const hidden = document.getElementById('testModel');
+            if (!group || !hidden) return;
 
             await renderTestTarget();
 
-            const previous = select.value;
+            const previous = hidden.value || readSavedTestModel();
             try {
                 const response = await fetch('/codebuddy/v1/models', { headers: getAuthHeaders() });
                 if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 const payload = await response.json();
                 const models = (payload.data || [])
                     .map(m => m && m.id)
-                    .filter(Boolean);
+                    .filter(Boolean)
+                    // 测试面板不提供 auto：自动选模型容易掩盖真实模型表现
+                    .filter(id => id !== 'auto');
+
+                // hy3 固定排第一位，其余保持服务端顺序
+                models.sort((a, b) => (b === 'hy3') - (a === 'hy3'));
 
                 if (!models.length) {
-                    select.innerHTML = '<option value="">未获取到模型</option>';
+                    group.innerHTML = '<span class="model-grid-hint">未获取到模型</span>';
+                    selectTestModel('');
                     return;
                 }
 
-                select.innerHTML = models
-                    .map(id => `<option value="${escapeHtml(id)}">${escapeHtml(id)}</option>`)
-                    .join('');
+                renderTestModels(models);
 
-                // 尽量保留用户原来的选择；没有历史选择时默认选中 hy3
-                if (models.includes(previous)) {
-                    select.value = previous;
-                } else if (models.includes('hy3')) {
-                    select.value = 'hy3';
-                }
+                // 尽量保留上次的选择；没有历史选择时默认选中 hy3，再退到第一个
+                const pick = models.includes(previous)
+                    ? previous
+                    : (models.includes('hy3') ? 'hy3' : models[0]);
+                selectTestModel(pick);
             } catch (error) {
-                select.innerHTML = '<option value="">模型加载失败</option>';
+                group.innerHTML = '<span class="model-grid-hint">模型加载失败，请稍后重试</span>';
+                selectTestModel('');
                 console.warn('加载模型列表失败:', error);
             }
         }
@@ -4568,6 +4798,13 @@
                credentialTableBody.innerHTML = '<tr><td colspan="2" style="text-align: center;">暂无凭证使用数据</td></tr>';
            }
        }
+
+       // 窗口尺寸变化后每行能放的方块数会变，重新计算行高与折叠
+       let testModelResizeTimer = null;
+       window.addEventListener('resize', () => {
+           clearTimeout(testModelResizeTimer);
+           testModelResizeTimer = setTimeout(syncTestModelLayout, 120);
+       });
     </script>
 </body>
 </html>
