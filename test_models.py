@@ -6,32 +6,13 @@ import urllib.request
 BASE = "http://127.0.0.1:8001/codebuddy/v1/chat/completions"
 PASSWORD = "cb_local_pwd"
 
-# 候选模型名（含已知可用/不可用 + 各种常见写法扩展）
+# 候选模型名
 CANDIDATES = [
-    # 已知可用
-    "deepseek-v3", "deepseek-r1", "hy3", "glm-5.1",
-    # deepseek 变体
-    "deepseek-v3.1", "deepseek-v3.2", "deepseek-v3.1-terminus",
-    "deepseek-r1-0528", "deepseek-r1-distill", "deepseek-chat", "deepseek-reasoner",
-    "deepseek-v2", "deepseek-v2.5",
-    # hunyuan 变体
-    "hunyuan", "hunyuan-turbo", "hunyuan-3", "hunyuan3", "hunyuan-standard",
-    "hunyuan-pro", "hunyuan-t1", "hunyuan-a13b", "hy3.0", "hy3-turbo",
-    # glm 变体
-    "glm-5", "glm-5.0", "glm5.1", "glm-4", "glm-4-plus", "glm-4.5", "glm-4.6", "glm-z1",
-    # claude 变体
-    "claude-4.0", "claude-4", "claude-4-sonnet", "claude-opus-4", "claude-sonnet-4",
-    "claude-3.7", "claude-3.7-sonnet", "claude-3.5-sonnet", "claude-3.5", "claude-3-opus",
-    # gpt 变体
-    "gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-5.1", "gpt-4o", "gpt-4o-mini",
-    "o4-mini", "o3", "o3-mini", "gpt-4.1", "gpt-4.1-mini",
-    # gemini 变体
-    "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash", "gemini-1.5-pro",
-    # 其他
-    "auto-chat", "auto", "qwen-max", "qwen2.5", "qwen3", "qwen3-max",
-    "kimi-k2", "moonshot-v1", "minimax", "abab", "step", "doubao", "doubao-pro",
-    "ernie-4.5", "yi-large", "mistral-large", "llama-3.1", "grok-3",
-    "codestral", "command-r", "baichuan", "chatglm",
+    "hy4std", "hy4flash-free", "hy4flash", "minimax-m4", "qwen4-max",
+    "minimax-m4-highspeed", "deepseek-v4.1-flash", "glm-5.4", "glm-5.3",
+    "glm-5.3-flash", "glm-5.2", "space-bunny", "minimax-m3.1-flash",
+    "kimi-k3.1-pro", "kimi-k3-1", "kimi-k2.8-preview", "deepseek-v4-pro",
+    "step-5", "mimo-v2.6-pro",
 ]
 
 PROMPT = "你好，请用一句话回复：1+1等于几。"

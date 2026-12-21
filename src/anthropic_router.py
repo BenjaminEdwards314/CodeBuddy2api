@@ -195,25 +195,25 @@ CLAUDE_MODEL_MAP = {
     "claude-3-opus": "deepseek-v4-pro",
     "claude-3-7-sonnet": "deepseek-v4-pro",
     # Sonnet 档 -> 均衡模型
-    "claude-sonnet-4-6": "deepseek-v4-flash",
-    "claude-sonnet-4-5": "deepseek-v4-flash",
-    "claude-sonnet-4-0": "deepseek-v4-flash",
-    "claude-4-0": "deepseek-v4-flash",
-    "claude-4-1": "deepseek-v4-flash",
-    "claude-4-5": "deepseek-v4-flash",
-    "claude-3-5-sonnet": "deepseek-v4-flash",
+    "claude-sonnet-4-6": "deepseek-v4.1-flash",
+    "claude-sonnet-4-5": "deepseek-v4.1-flash",
+    "claude-sonnet-4-0": "deepseek-v4.1-flash",
+    "claude-4-0": "deepseek-v4.1-flash",
+    "claude-4-1": "deepseek-v4.1-flash",
+    "claude-4-5": "deepseek-v4.1-flash",
+    "claude-3-5-sonnet": "deepseek-v4.1-flash",
     # Haiku 档 -> 快速轻量模型
-    "claude-haiku-4-5": "glm-5.0-turbo",
-    "claude-haiku-4-0": "glm-5.0-turbo",
-    "claude-3-5-haiku": "glm-5.0-turbo",
-    "claude-3-haiku": "glm-5.0-turbo",
+    "claude-haiku-4-5": "hy4flash",
+    "claude-haiku-4-0": "hy4flash",
+    "claude-3-5-haiku": "hy4flash",
+    "claude-3-haiku": "hy4flash",
 }
 
 
 def _normalize_model(model: Any) -> str:
     """规范化模型名：
     - Claude 官方模型名 -> CodeBuddy 可用模型（按档位映射）
-    - 兼容 'provider/model' 格式（如 deepseek/deepseek-v4-flash），剥离 provider 前缀
+    - 兼容 'provider/model' 格式（如 deepseek/deepseek-v4.1-flash），剥离 provider 前缀
     """
     if not isinstance(model, str):
         return "unknown"
@@ -223,8 +223,8 @@ def _normalize_model(model: Any) -> str:
         return CLAUDE_MODEL_MAP[m]
     # claude-* 兜底映射
     if m.startswith("claude-"):
-        return "deepseek-v4-flash"
-    # provider/model -> model（如 deepseek/deepseek-v4-flash）
+        return "hy4flash-free"
+    # provider/model -> model（如 deepseek/deepseek-v4.1-flash）
     if "/" in m and not m.startswith("claude"):
         m = m.split("/", 1)[1]
     return m

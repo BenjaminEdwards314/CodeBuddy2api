@@ -7,23 +7,11 @@ BASE = "http://127.0.0.1:8001/codebuddy/v1/chat/completions"
 PASSWORD = "cb_local_pwd"
 
 CANDIDATES = [
-    # 基于已发现可用模型的近邻
-    "deepseek-v3.2", "deepseek-v3.2-exp", "deepseek-v32",
-    "glm-5.0", "glm5.0", "glm-5.0-turbo", "glm5.0-turbo", "glm-5", "glm-5.2",
-    "auto", "auto-chat",
-    # hunyuan 其它写法
-    "hunyuan-t1", "hunyuan-pro", "hunyuan-standard", "hunyuan-lite",
-    "hy3.0", "hy3-turbo", "hy3-pro", "hunyuan3-pro",
-    # 其它可能的中文厂商
-    "qwen-max", "qwen3-max", "qwen3-235b", "qwen2.5-72b", "qwq", "qwq-32b",
-    "kimi-k2", "moonshot-v1-8k", "abab7", "abab6.5",
-    "doubao-seed-1.6", "doubao-1.5-pro", "doubao-pro-32k",
-    "step-2", "step-1.5", "minimax-text-01", "MiniMax-Text-01",
-    "yi-lightning", "chatglm4", "glm-4.6",
-    "claude-sonnet-4-20250514", "claude-opus-4-20250514",
-    "gpt-5.1", "gpt-5.2", "o4-mini", "o3",
-    "gemini-3-pro", "gemini-3-flash",
-    "ernie-5.0", "ernie-4.5-8k",
+    "hy4std", "hy4flash-free", "hy4flash", "minimax-m4", "qwen4-max",
+    "minimax-m4-highspeed", "deepseek-v4.1-flash", "glm-5.4", "glm-5.3",
+    "glm-5.3-flash", "glm-5.2", "space-bunny", "minimax-m3.1-flash",
+    "kimi-k3.1-pro", "kimi-k3-1", "kimi-k2.8-preview", "deepseek-v4-pro",
+    "step-5", "mimo-v2.6-pro",
 ]
 
 PROMPT = "用一句话回复：1+1=?"

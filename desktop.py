@@ -14,8 +14,11 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 import socket
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 from typing import Optional
@@ -29,18 +32,26 @@ from typing import Optional
 APP_NAME = "CodeBuddy2API"
 
 # --- Version / update check ------------------------------------------------
-APP_VERSION = "1.1.6"
+APP_VERSION = "1.1.7"
 
 # Where update information is read from. Update checks compare this build's
-# commit against the latest commit on the default branch of this repo, so it
-# must be the repository that actually publishes the desktop builds.
+# commit against the latest commit on the default branch of this repo, and
+# automatic updates install the latest GitHub Release asset, so it must be the
+# repository that actually publishes the desktop builds.
 UPSTREAM_REPO = "BenjaminEdwards314/CodeBuddy2api"
 UPSTREAM_BRANCH = "main"
 UPSTREAM_COMMITS_API = (
     f"https://api.github.com/repos/{UPSTREAM_REPO}/commits/{UPSTREAM_BRANCH}"
 )
+UPSTREAM_RELEASES_API = (
+    f"https://api.github.com/repos/{UPSTREAM_REPO}/releases/latest"
+)
+RELEASE_ASSET_PREFIX = (
+    f"https://github.com/{UPSTREAM_REPO}/releases/download/"
+)
 UPSTREAM_REPO_URL = f"https://github.com/{UPSTREAM_REPO}"
 UPDATE_TIMEOUT = 8.0
+UPDATE_DOWNLOAD_TIMEOUT = 180.0
 
 
 def _urlopen_no_proxy(request, timeout: float = UPDATE_TIMEOUT) -> bytes:
@@ -92,6 +103,113 @@ def _version_file() -> Optional[str]:
 
 def _is_frozen() -> bool:
     return getattr(sys, "frozen", False)
+
+
+def _parse_version(value) -> tuple:
+    """Turn a version like 'v1.1.7' into a comparable tuple (1, 1, 7)."""
+    parts = []
+    for token in str(value or "").strip().lstrip("vV").split("."):
+        digits = "".join(ch for ch in token if ch.isdigit())
+        if digits:
+            parts.append(int(digits))
+    return tuple(parts) or (0,)
+
+
+def _select_release_asset(assets, machine=None):
+    """Pick the macOS zip asset matching the current CPU architecture."""
+    import platform
+
+    machine = (machine or platform.machine()).lower()
+    is_arm = machine in ("arm64", "aarch64")
+    keyword = "macos-arm64" if is_arm else "macos-x64"
+    asset = next((a for a in assets if keyword in a["name"].lower()), None)
+    if asset is None and is_arm:
+        asset = next((a for a in assets if "macos" in a["name"].lower()), None)
+    return asset
+
+
+def _atom_first_entry(feed_text: str) -> Optional[dict]:
+    """Extract the newest entry from a GitHub Atom feed without XML parsing."""
+    import html as _html
+    import re
+
+    match = re.search(r"<entry>(.*?)</entry>", feed_text, re.S)
+    if not match:
+        return None
+    block = match.group(1)
+
+    def field(tag: str) -> str:
+        found = re.search(rf"<{tag}[^>]*>(.*?)</{tag}>", block, re.S)
+        return _html.unescape(found.group(1)).strip() if found else ""
+
+    link_match = re.search(r'<link[^>]*href="([^"]+)"', block)
+    return {
+        "id": field("id"),
+        "title": " ".join(field("title").split()),
+        "updated": field("updated"),
+        "link": _html.unescape(link_match.group(1)) if link_match else "",
+    }
+
+
+def _current_app_bundle() -> Optional[str]:
+    """Absolute path of the running .app bundle, or None when not frozen."""
+    if not _is_frozen():
+        return None
+    exe = os.path.realpath(sys.executable)
+    bundle = os.path.abspath(
+        os.path.join(os.path.dirname(exe), os.pardir, os.pardir)
+    )
+    if bundle.endswith(".app") and os.path.isfile(
+        os.path.join(bundle, "Contents", "Info.plist")
+    ):
+        return bundle
+    return None
+
+
+# Runs detached after the app exits: waits for the old process to quit, swaps
+# the extracted bundle into place and reopens it. Arguments:
+#   $1 pid of the running app, $2 target .app path, $3 staged new .app path,
+#   $4 temp directory to clean up, $5 log file path.
+_UPDATE_HELPER_SCRIPT = r"""#!/bin/sh
+PID="$1"
+TARGET="$2"
+NEW="$3"
+TMP="$4"
+LOG="$5"
+exec >>"$LOG" 2>&1
+echo "=== $(date '+%Y-%m-%d %H:%M:%S') auto-update ==="
+i=0
+while kill -0 "$PID" 2>/dev/null; do
+  if [ "$i" -ge 180 ]; then
+    echo "timeout waiting for app to exit; aborted"
+    rm -rf "$NEW"
+    exit 1
+  fi
+  sleep 0.5
+  i=$((i + 1))
+done
+OLD="${TARGET}.old"
+rm -rf "$OLD"
+if [ -e "$TARGET" ]; then
+  if ! mv "$TARGET" "$OLD"; then
+    echo "failed to move old app aside"
+    rm -rf "$NEW"
+    exit 1
+  fi
+fi
+if mv "$NEW" "$TARGET"; then
+  xattr -cr "$TARGET" 2>/dev/null || true
+  rm -rf "$OLD"
+  echo "installed new version; reopening"
+  open "$TARGET"
+  rm -rf "$TMP"
+else
+  echo "failed to move new app in; restoring old"
+  if [ -e "$OLD" ]; then mv "$OLD" "$TARGET"; fi
+  rm -rf "$NEW"
+  exit 1
+fi
+"""
 
 
 def get_data_dir() -> str:
@@ -531,11 +649,10 @@ class DesktopApi:
         return info
 
     def check_update(self) -> dict:
-        """Compare this build against the latest upstream commit.
+        """Compare this build against upstream commits and the latest release.
 
-        Reports only; nothing is downloaded or replaced. This project has no
-        GitHub releases or tags, so the newest commit on the default branch is
-        the only available signal.
+        Reports whether an automatic update is possible; the download and
+        bundle replacement itself is done by install_update().
 
         A plain inequality test is not enough: a fork may legitimately be
         *ahead* of upstream. Direction is determined with the compare API, and
@@ -543,11 +660,13 @@ class DesktopApi:
         """
         local = get_build_info()
         local_commit = (local.get("commit") or "").strip().lower()
+        current_version = _parse_version(local.get("version") or APP_VERSION)
         result = {
             "ok": True,
             "current": local,
             "repo_url": UPSTREAM_REPO_URL,
             "compare_url": f"{UPSTREAM_REPO_URL}/commits/{UPSTREAM_BRANCH}",
+            "can_auto_update": False,
         }
 
         remote = self._fetch_upstream_head()
@@ -562,6 +681,30 @@ class DesktopApi:
         result["remote"] = remote
         remote_commit = remote["commit"]
 
+        release = self._fetch_latest_release()
+        if release:
+            result["release"] = {
+                "tag": release["tag"],
+                "version": release["version"],
+                "name": release["name"],
+                "html_url": release["html_url"],
+                "published_at": release["published_at"],
+                "asset_name": (release.get("asset") or {}).get("name", ""),
+                "asset_size": (release.get("asset") or {}).get("size", 0),
+            }
+            result["release_url"] = release["html_url"]
+
+        has_release_update = bool(
+            release and _parse_version(release["version"]) > current_version
+        )
+        can_auto_update = bool(
+            has_release_update
+            and _is_frozen()
+            and sys.platform == "darwin"
+            and release.get("asset")
+        )
+        result["can_auto_update"] = can_auto_update
+
         if not local_commit:
             result.update({
                 "status": "unknown",
@@ -572,47 +715,286 @@ class DesktopApi:
             })
             return result
 
-        if remote_commit == local_commit:
+        if has_release_update:
+            status = "outdated"
+            date_part = f"（{release['published_at']}）" if release.get("published_at") else ""
+            message = f"发现新版本 {release['tag']}{date_part}"
+            if release["name"] and release["name"] != release["tag"]:
+                message += f"：{release['name']}"
+        elif remote_commit == local_commit:
             result.update({
                 "status": "latest",
                 "message": f"已是最新版本（{local.get('commit_short')}）。",
             })
             return result
-
-        relation = self._compare_commits(local_commit, remote_commit)
-        if relation == "behind":
-            result.update({
-                "status": "outdated",
-                "message": (
-                    f"发现新版本：{remote['commit_short']}"
+        else:
+            relation = self._compare_commits(local_commit, remote_commit)
+            if relation == "ahead":
+                result.update({
+                    "status": "ahead",
+                    "message": (
+                        f"当前构建（{local.get('commit_short')}）比上游更新，"
+                        f"无需更新。上游最新：{remote['commit_short']}。"
+                    ),
+                })
+                return result
+            if relation == "behind":
+                status = "outdated"
+                message = (
+                    f"发现新提交：{remote['commit_short']}"
                     f"（{remote['date']}）{remote['message']}"
-                ),
-            })
-        elif relation == "ahead":
-            result.update({
-                "status": "ahead",
-                "message": (
-                    f"当前构建（{local.get('commit_short')}）比上游更新，"
-                    f"无需更新。上游最新：{remote['commit_short']}。"
-                ),
-            })
-        elif relation == "diverged":
-            result.update({
-                "status": "outdated",
-                "message": (
+                )
+            elif relation == "diverged":
+                status = "outdated"
+                message = (
                     f"本地与上游已分叉。上游最新：{remote['commit_short']}"
                     f"（{remote['date']}）"
-                ),
-            })
-        else:
-            result.update({
-                "status": "unknown",
-                "message": (
-                    f"与上游提交不同，但无法判断新旧方向。"
-                    f"上游最新：{remote['commit_short']}（{remote['date']}）"
-                ),
-            })
+                )
+            else:
+                result.update({
+                    "status": "unknown",
+                    "message": (
+                        f"与上游提交不同，但无法判断新旧方向。"
+                        f"上游最新：{remote['commit_short']}（{remote['date']}）"
+                    ),
+                })
+                return result
+
+        hint = ""
+        if can_auto_update:
+            hint = "点击「立即更新」可自动下载安装并重启应用。"
+        elif has_release_update and not _is_frozen():
+            hint = "当前为源码运行模式，请执行 git pull 更新后重启。"
+        elif has_release_update and not release.get("asset"):
+            hint = "该版本暂无适配当前平台的安装包，请前往 Releases 查看。"
+        elif has_release_update:
+            hint = "请前往 Releases 页面手动下载安装。"
+        elif release:
+            hint = f"最新 Release 仍为 {release['tag']}，尚未发布新安装包。"
+        result.update({
+            "status": status,
+            "message": message + (f" {hint}" if hint else ""),
+        })
         return result
+
+    def install_update(self) -> dict:
+        """Download the latest GitHub Release and replace this app bundle.
+
+        Only works for the packaged macOS .app. The bundle swap itself runs in
+        a detached helper script after this process exits, so replacing the
+        running app bundle is safe.
+        """
+        if not _is_frozen():
+            return {
+                "ok": False,
+                "message": "当前为源码运行模式，自动更新仅支持打包后的 .app；请执行 git pull 更新。",
+            }
+        if sys.platform != "darwin":
+            return {"ok": False, "message": "自动更新目前仅支持 macOS 应用包。"}
+
+        bundle = _current_app_bundle()
+        if not bundle:
+            return {"ok": False, "message": "无法定位当前应用包，请前往 Releases 手动下载更新。"}
+
+        release = self._fetch_latest_release()
+        if not release:
+            return {"ok": False, "message": "无法获取最新版本信息，请检查网络后重试。"}
+
+        if _parse_version(release["version"]) <= _parse_version(APP_VERSION):
+            return {"ok": False, "message": f"当前已是最新版本（{release['tag'] or APP_VERSION}）。"}
+
+        asset = release.get("asset")
+        if not asset:
+            return {"ok": False, "message": "该版本暂无适配当前平台的安装包，请前往 Releases 手动下载。"}
+
+        url = asset.get("url") or ""
+        if not url.startswith(RELEASE_ASSET_PREFIX):
+            return {"ok": False, "message": "更新包地址校验失败，已取消更新。"}
+
+        parent = os.path.dirname(bundle)
+        if not os.access(parent, os.W_OK):
+            return {
+                "ok": False,
+                "message": f"没有写入 {parent} 的权限，请前往 Releases 手动下载更新。",
+            }
+
+        staging = None
+        tmpdir = None
+        try:
+            tmpdir = tempfile.mkdtemp(prefix="codebuddy2api-update-")
+            archive = os.path.join(tmpdir, "update.zip")
+
+            import urllib.request
+
+            request = urllib.request.Request(
+                url,
+                headers={"User-Agent": f"{APP_NAME}/{APP_VERSION}"},
+            )
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            logger.info(f"Downloading update {release['tag']} from {url}")
+            with opener.open(request, timeout=UPDATE_DOWNLOAD_TIMEOUT) as resp, \
+                    open(archive, "wb") as out:
+                shutil.copyfileobj(resp, out, length=1024 * 256)
+
+            expected = int(asset.get("size") or 0)
+            actual = os.path.getsize(archive)
+            if expected and actual != expected:
+                raise RuntimeError(f"下载文件大小不符（期望 {expected}，实际 {actual}）")
+
+            extract_dir = os.path.join(tmpdir, "extract")
+            os.makedirs(extract_dir, exist_ok=True)
+            subprocess.run(
+                ["/usr/bin/ditto", "-x", "-k", archive, extract_dir],
+                check=True, capture_output=True, timeout=180,
+            )
+            new_app = os.path.join(extract_dir, f"{APP_NAME}.app")
+            if not os.path.isdir(os.path.join(new_app, "Contents")):
+                raise RuntimeError("更新包内容不完整")
+
+            staging = bundle + ".update-new"
+            if os.path.exists(staging):
+                shutil.rmtree(staging)
+            subprocess.run(
+                ["/usr/bin/ditto", new_app, staging],
+                check=True, capture_output=True, timeout=180,
+            )
+
+            script = os.path.join(tmpdir, "swap.sh")
+            with open(script, "w", encoding="utf-8") as fh:
+                fh.write(_UPDATE_HELPER_SCRIPT)
+            os.chmod(script, 0o755)
+            log_path = os.path.join(get_data_dir(), "update.log")
+
+            subprocess.Popen(
+                ["/bin/sh", script, str(os.getpid()), bundle, staging, tmpdir, log_path],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+            tmpdir = None  # helper script now owns and removes it
+        except Exception as exc:
+            logger.error(f"Auto-update failed: {exc}", exc_info=True)
+            if staging and os.path.isdir(staging):
+                shutil.rmtree(staging, ignore_errors=True)
+            return {"ok": False, "message": f"自动更新失败：{exc}"}
+        finally:
+            if tmpdir:
+                shutil.rmtree(tmpdir, ignore_errors=True)
+
+        threading.Thread(target=self._quit_for_update, daemon=True).start()
+        return {
+            "ok": True,
+            "restarting": True,
+            "version": release["version"],
+            "tag": release["tag"],
+            "message": f"已下载 {release['tag']}，正在安装并重启应用…",
+        }
+
+    def _quit_for_update(self) -> None:
+        """Give the bridge reply time to reach the page, then exit for the swap."""
+        time.sleep(1.0)
+        try:
+            if self._window is not None:
+                self._window.destroy()
+        except Exception:
+            logger.debug("Window destroy failed during update", exc_info=True)
+        time.sleep(1.0)
+        os._exit(0)
+
+    def _fetch_latest_release(self) -> Optional[dict]:
+        """Latest GitHub Release plus the install package for this platform."""
+        try:
+            import urllib.request
+
+            request = urllib.request.Request(
+                UPSTREAM_RELEASES_API,
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "User-Agent": f"{APP_NAME}/{APP_VERSION}",
+                },
+            )
+            payload = json.loads(_urlopen_no_proxy(request).decode("utf-8"))
+        except Exception as exc:
+            logger.info(f"GitHub releases API unavailable ({exc}); using web feed")
+            return self._fetch_latest_release_from_web()
+
+        tag = (payload.get("tag_name") or "").strip()
+        assets = []
+        for item in payload.get("assets") or []:
+            name = item.get("name") or ""
+            url = item.get("browser_download_url") or ""
+            if name.lower().endswith(".zip") and url:
+                assets.append({
+                    "name": name,
+                    "url": url,
+                    "size": int(item.get("size") or 0),
+                })
+
+        return {
+            "tag": tag,
+            "version": tag.lstrip("vV"),
+            "name": payload.get("name") or "",
+            "html_url": payload.get("html_url") or f"{UPSTREAM_REPO_URL}/releases",
+            "published_at": (payload.get("published_at") or "")[:10],
+            "asset": _select_release_asset(assets),
+        }
+
+    def _fetch_latest_release_from_web(self) -> Optional[dict]:
+        """Read release info from GitHub's Atom feed when the API is rate-limited.
+
+        The unauthenticated REST API allows only 60 requests/hour per IP, which
+        shared/corporate NATs exhaust quickly. github.com's Atom feeds and
+        asset pages have no such limit.
+        """
+        try:
+            import re
+            import urllib.request
+
+            headers = {"User-Agent": f"{APP_NAME}/{APP_VERSION}"}
+            feed_url = f"{UPSTREAM_REPO_URL}/releases.atom"
+            feed_text = _urlopen_no_proxy(
+                urllib.request.Request(feed_url, headers=headers)
+            ).decode("utf-8", "replace")
+            entry = _atom_first_entry(feed_text)
+            if not entry:
+                return None
+            tag = entry["id"].rstrip("/").rsplit("/", 1)[-1].strip()
+            if not tag:
+                return None
+            name = entry["title"]
+            html_url = entry["link"] or f"{UPSTREAM_REPO_URL}/releases/tag/{tag}"
+            published_at = entry["updated"][:10]
+
+            assets = []
+            try:
+                assets_url = f"{UPSTREAM_REPO_URL}/releases/expanded_assets/{tag}"
+                html = _urlopen_no_proxy(
+                    urllib.request.Request(assets_url, headers=headers)
+                ).decode("utf-8", "replace")
+                for href in re.findall(
+                    r'href="([^"]+/releases/download/[^"]+\.zip)"', html
+                ):
+                    href = href.replace("&amp;", "&")
+                    if href.startswith("/"):
+                        href = "https://github.com" + href
+                    asset_name = href.rsplit("/", 1)[-1]
+                    assets.append({"name": asset_name, "url": href, "size": 0})
+            except Exception as exc:
+                logger.info(f"Could not read release assets page: {exc}")
+
+            return {
+                "tag": tag,
+                "version": tag.lstrip("vV"),
+                "name": name,
+                "html_url": html_url,
+                "published_at": published_at,
+                "asset": _select_release_asset(assets),
+            }
+        except Exception as exc:
+            logger.info(f"Could not fetch latest release from web: {exc}")
+            return None
 
     def _fetch_upstream_head(self) -> Optional[dict]:
         """Latest commit on the upstream default branch, or None on failure."""
@@ -628,8 +1010,8 @@ class DesktopApi:
             )
             payload = json.loads(_urlopen_no_proxy(request).decode("utf-8"))
         except Exception as exc:
-            logger.warning(f"Update check failed: {exc}")
-            return None
+            logger.info(f"GitHub commits API unavailable ({exc}); using Atom feed")
+            return self._fetch_upstream_head_from_atom()
 
         commit_info = payload.get("commit") or {}
         sha = (payload.get("sha") or "").strip().lower()
@@ -639,6 +1021,32 @@ class DesktopApi:
             "message": (commit_info.get("message") or "").splitlines()[0],
             "date": ((commit_info.get("committer") or {}).get("date") or "")[:10],
         }
+
+    def _fetch_upstream_head_from_atom(self) -> Optional[dict]:
+        """Latest commit from the branch Atom feed (no API rate limit)."""
+        try:
+            import urllib.request
+
+            url = f"https://github.com/{UPSTREAM_REPO}/commits/{UPSTREAM_BRANCH}.atom"
+            request = urllib.request.Request(
+                url, headers={"User-Agent": f"{APP_NAME}/{APP_VERSION}"}
+            )
+            feed_text = _urlopen_no_proxy(request).decode("utf-8", "replace")
+            entry = _atom_first_entry(feed_text)
+            if not entry:
+                return None
+            sha = entry["id"].rsplit("/", 1)[-1].strip().lower()
+            if not sha:
+                return None
+            return {
+                "commit": sha,
+                "commit_short": sha[:7],
+                "message": entry["title"],
+                "date": entry["updated"][:10],
+            }
+        except Exception as exc:
+            logger.warning(f"Update check failed: {exc}")
+            return None
 
     def _compare_commits(self, base: str, head: str) -> str:
         """Return 'ahead', 'behind', 'diverged' or 'unknown'.

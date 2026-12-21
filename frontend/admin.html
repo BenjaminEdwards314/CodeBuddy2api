@@ -2132,7 +2132,7 @@
       -H "Authorization: Bearer YOUR_PASSWORD" \
       -H "Content-Type: application/json" \
       -d '{
-        "model": "deepseek-v3",
+        "model": "hy4flash-free",
         "messages": [
           {"role": "user", "content": "Hello!"}
         ]
@@ -2147,7 +2147,7 @@
     )
 
     response = client.chat.completions.create(
-        model="deepseek-v3",
+        model="hy4flash-free",
         messages=[
             {"role": "user", "content": "Hello!"}
         ]
@@ -3630,7 +3630,7 @@
         }
 
         // 从服务端拉取真实模型列表渲染成可点选方块。
-        // 模型列表随账号/上游变化，写死在页面里的选项会失效（例如 auto-chat）。
+        // 模型列表随账号/上游变化，写死在页面里的选项会失效（例如 hy4flash-free）。
         const TEST_MODEL_KEY = 'cb2api.testModel';
         // 模型方块默认折叠成一行，展开状态在本次会话内保留
         let testModelExpanded = false;
@@ -3738,8 +3738,8 @@
                     // 测试面板不提供 auto：自动选模型容易掩盖真实模型表现
                     .filter(id => id !== 'auto');
 
-                // hy3 固定排第一位，其余保持服务端顺序
-                models.sort((a, b) => (b === 'hy3') - (a === 'hy3'));
+                // hy4flash-free 固定排第一位，其余保持服务端顺序
+                models.sort((a, b) => (b === 'hy4flash-free') - (a === 'hy4flash-free'));
 
                 if (!models.length) {
                     group.innerHTML = '<span class="model-grid-hint">未获取到模型</span>';
@@ -3749,10 +3749,10 @@
 
                 renderTestModels(models);
 
-                // 尽量保留上次的选择；没有历史选择时默认选中 hy3，再退到第一个
+                // 尽量保留上次的选择；没有历史选择时默认选中 hy4flash-free，再退到第一个
                 const pick = models.includes(previous)
                     ? previous
-                    : (models.includes('hy3') ? 'hy3' : models[0]);
+                    : (models.includes('hy4flash-free') ? 'hy4flash-free' : models[0]);
                 selectTestModel(pick);
             } catch (error) {
                 group.innerHTML = '<span class="model-grid-hint">模型加载失败，请稍后重试</span>';
@@ -4545,7 +4545,7 @@
                 proxyEnabled = next;
                 renderProxyState();
                 showNotification(next ? '代理已开启' : '代理已关闭', 'success');
-                // 开启后立即测一次 hy3 连通性；关闭时灯直接回到灰色。
+                // 开启后立即测一次 hy4flash-free 连通性；关闭时灯直接回到灰色。
                 if (next) testProxyConnection(false);
                 else setProxyLight('', '代理已关闭');
             } catch (e) {
@@ -4590,13 +4590,13 @@
                 if (manual) showNotification('请先开启代理', 'error');
                 return;
             }
-            setProxyLight('testing', '正在测试 hy3 连通性…');
+            setProxyLight('testing', '正在测试 hy4flash-free 连通性…');
             try {
                 const res = await fetch('/codebuddy/v1/chat/completions', {
                     method: 'POST',
                     headers: getAuthHeaders(),
                     body: JSON.stringify({
-                        model: 'hy3',
+                        model: 'hy4flash-free',
                         messages: [{ role: 'user', content: 'ping' }],
                         max_tokens: 1,
                         stream: false,
@@ -4606,11 +4606,11 @@
                     const detail = await res.text().catch(() => '');
                     throw new Error(`HTTP ${res.status} ${detail.slice(0, 120)}`);
                 }
-                setProxyLight('ok', 'hy3 连通正常（点击可重新测试）');
-                if (manual) showNotification('hy3 连通正常 ✓', 'success');
+                setProxyLight('ok', 'hy4flash-free 连通正常（点击可重新测试）');
+                if (manual) showNotification('hy4flash-free 连通正常 ✓', 'success');
             } catch (e) {
-                setProxyLight('fail', 'hy3 不通：' + e.message);
-                if (manual) showNotification('hy3 不通：' + e.message, 'error');
+                setProxyLight('fail', 'hy4flash-free 不通：' + e.message);
+                if (manual) showNotification('hy4flash-free 不通：' + e.message, 'error');
             }
         }
 
@@ -4630,14 +4630,25 @@
                 const map = { latest: 'ok', ahead: 'ok', outdated: 'info', unknown: 'info', error: 'err' };
                 box.className = 'status show ' + (map[r.status] || 'info');
                 box.textContent = r.message || '检查完成。';
-                if (r.status === 'outdated' && r.compare_url) {
-                    const link = document.createElement('a');
-                    link.href = '#';
-                    link.textContent = ' 查看更新内容 →';
-                    link.style.color = 'inherit';
-                    link.style.textDecoration = 'underline';
-                    link.onclick = (ev) => { ev.preventDefault(); bridge.open_url(r.compare_url); };
-                    box.appendChild(link);
+                if (r.status === 'outdated') {
+                    if (r.can_auto_update) {
+                        const upBtn = document.createElement('button');
+                        upBtn.className = 'btn btn-primary';
+                        upBtn.style.marginLeft = '0.6rem';
+                        upBtn.innerHTML = '<i class="fas fa-cloud-download-alt"></i> 立即更新';
+                        upBtn.onclick = () => installUpdateFromWorkbench(upBtn, box);
+                        box.appendChild(upBtn);
+                    }
+                    const target = r.release_url || r.compare_url;
+                    if (target) {
+                        const link = document.createElement('a');
+                        link.href = '#';
+                        link.textContent = ' 查看更新内容 →';
+                        link.style.color = 'inherit';
+                        link.style.textDecoration = 'underline';
+                        link.onclick = (ev) => { ev.preventDefault(); bridge.open_url(target); };
+                        box.appendChild(link);
+                    }
                 }
             } catch (e) {
                 box.className = 'status show err';
@@ -4645,6 +4656,30 @@
             } finally {
                 btn.disabled = false;
                 btn.innerHTML = '<i class="fas fa-cloud-download-alt"></i> 检查更新';
+            }
+        }
+
+        async function installUpdateFromWorkbench(btn, box) {
+            const bridge = window.pywebview && window.pywebview.api;
+            if (!bridge) { showNotification('仅桌面应用内可用', 'error'); return; }
+
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 下载中...';
+            box.className = 'status show info';
+            box.textContent = '正在下载更新包并准备安装，请保持应用打开…';
+
+            try {
+                const r = await bridge.install_update();
+                if (!r || !r.ok) {
+                    throw new Error((r && r.message) || '更新失败');
+                }
+                box.className = 'status show ok';
+                box.textContent = r.message || '安装完成，应用即将重启…';
+            } catch (e) {
+                box.className = 'status show err';
+                box.textContent = '自动更新失败：' + e.message;
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fas fa-cloud-download-alt"></i> 立即更新';
             }
         }
 

@@ -30,10 +30,13 @@ _available_models: Optional[List[str]] = None
 
 # 常见模型别名兼容：兼容部分客户端/用户习惯写法
 MODEL_ALIASES = {
-    "glm5.1": "glm-5.1",
-    "glm5.0": "glm-5.0",
-    "glm5.0-turbo": "glm-5.0-turbo",
-    "glm5v-turbo": "glm-5v-turbo",
+    "glm5.4": "glm-5.4",
+    "glm5.3": "glm-5.3",
+    "glm5.3-flash": "glm-5.3-flash",
+    "glm5.2": "glm-5.2",
+    "hy4-flash-free": "hy4flash-free",
+    "hy4-flash": "hy4flash",
+    "deepseek-v4.1": "deepseek-v4.1-flash",
 }
 
 def get_codebuddy_api_url(base_url: Optional[str] = None) -> str:
@@ -1349,13 +1352,12 @@ async def delete_credential(request: Request, _token: str = Depends(authenticate
 _VERIFY_TIMEOUT = 20.0
 
 # 用于校验的模型候选：不同账号/区域可用的模型并不一致，同一个凭证可能
-# 「hy3 能用、deepseek-v4-flash 报模型不存在」。只用单个模型探测会把好凭证
+# 「hy4flash-free 能用、其它模型报模型不存在」。只用单个模型探测会把好凭证
 # 误判成红灯，所以按顺序回退试探，拿到一个确定结论就停。
-# 探测只用「已知在多个账号/区域都能跑通」的模型。配置里的模型列表只是用户
-# 允许客户端调用的范围，不代表每个账号都开通了 —— 实测有的配置以
-# deepseek-v3 / deepseek-r1 开头，用它们探测会整片返回 500/模型不存在，
-# 把好凭证全判成红灯。所以兜底模型优先，配置里的排在后面补位。
-_VERIFY_MODEL_FALLBACKS = ("hy3", "auto", "glm-5.3", "deepseek-v4-flash")
+# 探测优先用默认测试模型 hy4flash-free，再以同系列模型兜底；配置里的模型列表
+# 只是用户允许客户端调用的范围，不代表每个账号都开通了。所以兜底模型优先，
+# 配置里的排在后面补位。
+_VERIFY_MODEL_FALLBACKS = ("hy4flash-free", "hy4flash", "hy4std")
 _VERIFY_MAX_MODEL_TRIES = 3
 
 
@@ -1559,7 +1561,7 @@ async def _verify_one_credential(cred: Dict[str, Any], models: List[str]) -> Dic
     """按模型候选依次试探，直到拿到确定结论。
 
     为什么要多个模型：不同账号/区域开放的模型不同。曾遇到同一凭证
-    「hy3 返回 200、deepseek-v4-flash 报 model service info not found」，
+    「hy4flash-free 返回 200、其它模型报 model service info not found」，
     单模型探测会把它误判成红灯。这里只在 retry=True（模型层面的问题）
     时才换下一个模型；401/403 这类确定结论立即返回。
     """

@@ -9,7 +9,7 @@
 用法：
     python3 verify_tokens.py              # 验证全部凭证
     python3 verify_tokens.py --index 0    # 只验证第 1 个
-    python3 verify_tokens.py --model glm-5.3-flash
+    python3 verify_tokens.py --model hy4flash-free
     python3 verify_tokens.py --json       # 输出 JSON，便于脚本消费
 
 退出码：0 = 全部有效；1 = 存在无效凭证；2 = 脚本自身出错
@@ -26,7 +26,7 @@ import urllib.request
 # CodeBuddy 的 chat 接口只支持流式；非流式会返回 400，
 # 那个 400 意味着「已通过鉴权」，不能当成失败。
 DEFAULT_HOST = "https://copilot.tencent.com"
-DEFAULT_MODEL = "deepseek-v4-flash"
+DEFAULT_MODEL = "hy4flash-free"
 TIMEOUT = 60
 
 HERE = os.path.dirname(os.path.abspath(__file__))

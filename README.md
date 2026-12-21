@@ -158,19 +158,26 @@ cp -R dist/CodeBuddy2API.app /Applications/
 
 ### 检查更新
 
-配置页底部会显示当前版本（版本号 · commit · 打包日期），点击「检查更新」按钮可
-对比本仓库（`BenjaminEdwards314/CodeBuddy2api`）的最新提交：
+桌面应用「工作台」主应用卡片中的「检查更新」按钮会同时对比本仓库
+（`BenjaminEdwards314/CodeBuddy2api`）的最新提交与最新 Release：
 
-- **有新版本**：提示最新 commit 与日期，并给出「查看更新内容」链接
-  （仅在浏览器打开，不会自动下载或安装）。
+- **有新版本**：显示新版本号与说明；若最新 Release 提供当前平台的安装包，
+  会出现「立即更新」按钮 —— 点击后自动下载安装包、替换当前 `.app` 并重启
+  应用（配置保存在 `~/Library/Application Support/CodeBuddy2API/`，不会丢失），
+  同时保留「查看更新内容」链接。
 - **已是最新 / 比本仓库更新**：明确提示，无需操作。
+- **仅 `main` 有新提交但尚未发布 Release**：提示有新提交，但会说明暂无可自动
+  更新的安装包；源码运行模式请执行 `git pull` 更新后重启。
 - **无法判断**：当本地 commit 未发布到任何远端时，会如实说明无法比较，
   而不会误报有新版本。
 
-也可以直接到 [Releases](https://github.com/BenjaminEdwards314/CodeBuddy2api/releases)
+自动更新仅支持打包后的 macOS `.app`（且应用所在目录需要写权限，如
+`/Applications`），更新过程日志写入
+`~/Library/Application Support/CodeBuddy2API/update.log`。其他情况也可以直接到
+[Releases](https://github.com/BenjaminEdwards314/CodeBuddy2api/releases)
 下载打包好的 `.app`。
 
-**更新应用需要重新打包**（`.app` 内的代码是打包好的，不会自动跟随源码变化）：
+**从源码更新需要重新打包**（`.app` 内的代码是打包好的，不会自动跟随源码变化）：
 
 ```bash
 git pull                      # 或 git fetch upstream && git merge upstream/main
@@ -181,7 +188,8 @@ cp -R dist/CodeBuddy2API.app /Applications/
 
 配置保存在 `~/Library/Application Support/CodeBuddy2API/`，重新安装不会丢失。
 
-> 注意：从 CodeBuddy 官方新增的模型**不需要**更新代码，模型列表是运行时从服务端获取的。
+> 注意：模型列表由 `CODEBUDDY_MODELS` 配置决定（逗号分隔，可在设置页修改），
+> 新增模型只需更新该配置，无需修改代码。
 
 ## 🧩 多开实例（工作台）
 
@@ -202,7 +210,7 @@ cp -R dist/CodeBuddy2API.app /Applications/
 curl http://127.0.0.1:8891/codebuddy/v1/chat/completions \
   -H "Authorization: Bearer tok_pw" \
   -H "Content-Type: application/json" \
-  -d '{"model":"deepseek-v3","messages":[{"role":"user","content":"hi"}]}'
+  -d '{"model":"hy4flash-free","messages":[{"role":"user","content":"hi"}]}'
 ```
 
 在 Cherry Studio / OpenWebUI 等客户端里，把 **Base URL** 填成
@@ -241,7 +249,7 @@ client = openai.OpenAI(
 
 # 非流式请求
 response = client.chat.completions.create(
-    model="auto-chat",
+    model="hy4flash-free",
     messages=[
         {"role": "user", "content": "你好，2+2等于几？"}
     ]
@@ -250,7 +258,7 @@ print(response.choices[0].message.content)
 
 # 流式请求
 stream = client.chat.completions.create(
-    model="auto-chat",
+    model="hy4flash-free",
     messages=[
         {"role": "user", "content": "写一个Python的Hello World脚本"}
     ],
@@ -268,7 +276,7 @@ curl -X POST "http://127.0.0.1:8001/codebuddy/v1/chat/completions" \
   -H "Authorization: Bearer your_secret_password_for_this_service" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "auto-chat",
+    "model": "hy4flash-free",
     "messages": [
       {"role": "user", "content": "Hello, what is 2+2?"}
     ]
@@ -279,7 +287,7 @@ curl -X POST "http://127.0.0.1:8001/codebuddy/v1/chat/completions" \
   -H "Authorization: Bearer your_secret_password_for_this_service" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "auto-chat",
+    "model": "hy4flash-free",
     "messages": [
       {"role": "user", "content": "Write a Python hello world script"}
     ],

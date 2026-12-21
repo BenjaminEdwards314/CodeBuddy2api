@@ -31,7 +31,7 @@ _DEFAULT_CONFIG = {
     "CODEBUDDY_INTERNET_ENVIRONMENT": "internal",
     "CODEBUDDY_CREDS_DIR": ".codebuddy_creds",
     "CODEBUDDY_LOG_LEVEL": "INFO",
-    "CODEBUDDY_MODELS": "claude-4.0,claude-3.7,gpt-5,gpt-5-mini,gpt-5-nano,o4-mini,gemini-2.5-flash,gemini-2.5-pro,auto-chat",
+    "CODEBUDDY_MODELS": "hy4std,hy4flash-free,hy4flash,minimax-m4,qwen4-max,minimax-m4-highspeed,deepseek-v4.1-flash,glm-5.4,glm-5.3,glm-5.3-flash,glm-5.2,space-bunny,minimax-m3.1-flash,kimi-k3.1-pro,kimi-k3-1,kimi-k2.8-preview,deepseek-v4-pro,step-5,mimo-v2.6-pro",
     "CODEBUDDY_ROTATION_COUNT": 1
 }
 

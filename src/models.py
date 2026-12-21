@@ -11,7 +11,7 @@ class Message(BaseModel):
 
 
 class ChatCompletionRequest(BaseModel):
-    model: str = "auto-chat"
+    model: str = "hy4flash-free"
     messages: List[Message]
     stream: bool = False
     temperature: Optional[float] = 0.7
