@@ -32,7 +32,7 @@ from typing import Optional
 APP_NAME = "CodeBuddy2API"
 
 # --- Version / update check ------------------------------------------------
-APP_VERSION = "1.1.7"
+APP_VERSION = "1.1.8"
 
 # Where update information is read from. Update checks compare this build's
 # commit against the latest commit on the default branch of this repo, and

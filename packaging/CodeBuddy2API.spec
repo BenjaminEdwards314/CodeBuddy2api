@@ -36,7 +36,7 @@ def _git(*args):
 # Stamp the build with its commit so the app can tell the user whether a newer
 # upstream commit exists. Written next to the bundled code and read at runtime.
 _build_info = {
-    "version": "1.1.7",
+    "version": "1.1.8",
     "commit": _git("rev-parse", "HEAD"),
     "commit_short": _git("rev-parse", "--short", "HEAD"),
     "build_date": date.today().isoformat(),
@@ -108,6 +108,8 @@ hiddenimports += [
     "src.usage_stats_manager",
     "src.keyword_replacer",
     "src.models",
+    "src.api_key_manager",
+    "src.api_keys_router",
 ]
 
 a = Analysis(
@@ -161,8 +163,8 @@ app = BUNDLE(
     info_plist={
         "CFBundleName": "CodeBuddy2API",
         "CFBundleDisplayName": "CodeBuddy2API",
-        "CFBundleShortVersionString": "1.1.7",
-        "CFBundleVersion": "1.1.7",
+        "CFBundleShortVersionString": "1.1.8",
+        "CFBundleVersion": "1.1.8",
         "NSHighResolutionCapable": True,
         # Needed so the app can talk to its own local HTTP server.
         "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},

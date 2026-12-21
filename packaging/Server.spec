@@ -62,6 +62,8 @@ hiddenimports += [
     "src.proxy_state",
     "src.instances_router",
     "src.instance_manager",
+    "src.api_key_manager",
+    "src.api_keys_router",
     "src.frontend_router",
     "src.anthropic_router",
     "src.auth",

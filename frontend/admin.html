@@ -687,6 +687,137 @@
             margin-bottom: 0;
         }
 
+        /* ---- 密钥管理 ---- */
+        .key-add-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 1rem;
+            margin-bottom: 0.25rem;
+        }
+        .key-add-grid .form-group { margin-bottom: 0.75rem; }
+        .key-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 1rem;
+            align-items: start;
+        }
+        .key-card {
+            background: var(--card-light);
+            border: 1px solid var(--border-light);
+            border-radius: var(--radius-md);
+            padding: 1.1rem 1.25rem;
+            box-shadow: var(--shadow-sm);
+            display: flex;
+            flex-direction: column;
+            gap: 0.65rem;
+        }
+        body.dark .key-card {
+            background: var(--card-dark);
+            border-color: var(--border-dark);
+        }
+        .key-card-top {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 0.75rem;
+        }
+        .key-card-name {
+            font-weight: 600;
+            font-size: 1rem;
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.45rem;
+        }
+        .key-card-sub {
+            margin-top: 0.2rem;
+            font-size: 0.8rem;
+            color: var(--secondary-color);
+            word-break: break-word;
+        }
+        .key-badge {
+            font-size: 0.7rem;
+            font-weight: 600;
+            padding: 0.12rem 0.45rem;
+            border-radius: 999px;
+            white-space: nowrap;
+        }
+        .key-badge.main {
+            background: rgba(16, 185, 129, 0.14);
+            color: var(--success-color);
+        }
+        .key-badge.inst {
+            background: rgba(59, 130, 246, 0.13);
+            color: var(--primary-color);
+        }
+        .key-value-row {
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+        }
+        .key-value {
+            flex: 1;
+            min-width: 0;
+            font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+            font-size: 0.82rem;
+            padding: 0.45rem 0.6rem;
+            border-radius: 0.4rem;
+            background: var(--background-light);
+            border: 1px solid var(--border-light);
+            overflow-x: auto;
+            white-space: nowrap;
+        }
+        body.dark .key-value {
+            background: var(--background-dark);
+            border-color: var(--border-dark);
+        }
+        .key-icon-btn {
+            flex: 0 0 auto;
+            width: 2rem;
+            height: 2rem;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid var(--border-light);
+            border-radius: 0.4rem;
+            background: transparent;
+            color: var(--secondary-color);
+            cursor: pointer;
+            font-size: 0.8rem;
+            transition: color 0.18s var(--ease), border-color 0.18s var(--ease);
+        }
+        .key-icon-btn:hover {
+            color: var(--primary-color);
+            border-color: var(--primary-color);
+        }
+        body.dark .key-icon-btn { border-color: var(--border-dark); }
+        .key-test-status {
+            font-size: 0.78rem;
+            color: var(--secondary-color);
+            min-height: 1.1rem;
+            word-break: break-word;
+        }
+        .key-test-status.ok { color: var(--success-color); }
+        .key-test-status.bad { color: var(--error-color); }
+        .key-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.45rem;
+        }
+        .key-actions .btn {
+            padding: 0.42rem 0.7rem;
+            font-size: 0.78rem;
+        }
+        .cred-lamp.idle {
+            background: var(--secondary-color);
+            opacity: 0.45;
+        }
+        .key-pick { margin-top: 0.45rem; }
+        @media (max-width: 980px) {
+            .key-add-grid,
+            .key-grid { grid-template-columns: 1fr; }
+        }
+
         /* 状态样式 */
         .status {
             padding: 0.25rem 0.75rem;
@@ -1791,6 +1922,9 @@
                 <button class="nav-tab" onclick="showTab('credentials')">
                     <i class="fas fa-key"></i><span>凭证管理</span>
                 </button>
+                <button class="nav-tab" onclick="showTab('keys')">
+                    <i class="fas fa-id-card"></i><span>密钥管理</span>
+                </button>
                 <button class="nav-tab" onclick="showTab('api-test')">
                     <i class="fas fa-flask"></i><span>API 测试</span>
                 </button>
@@ -2069,6 +2203,58 @@
                 </div>
             </div>
 
+            <!-- 密钥管理面板 -->
+            <div id="keys" class="tab-panel">
+                <div class="card">
+                    <div class="card-header">
+                        <h3 class="card-title"><i class="fas fa-plus-circle"></i> 新增密钥</h3>
+                    </div>
+                    <p style="margin-bottom: 1rem; color: var(--secondary-color);">
+                        按账号维护 CodeBuddy API Key，可在此测试可用性、设为主应用密钥，或复制给客户端使用。
+                    </p>
+                    <div class="key-add-grid">
+                        <div class="form-group">
+                            <label class="form-label" for="keyName">账号名称 / 标识 <span style="color: var(--error-color);">*</span></label>
+                            <input type="text" id="keyName" class="form-input" placeholder="例如：user@gmail.com / 工作账号" autocomplete="off">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="keyValue">API Key <span style="color: var(--error-color);">*</span></label>
+                            <input type="text" id="keyValue" class="form-input" placeholder="ck_..." autocomplete="off">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="keyNote">备注（可选）</label>
+                            <input type="text" id="keyNote" class="form-input" placeholder="例如：套餐、用途">
+                        </div>
+                    </div>
+                    <button class="btn btn-success" id="addKeyBtn" onclick="createApiKey()">
+                        <i class="fas fa-plus"></i> 添加密钥
+                    </button>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <h3 class="card-title">已保存的密钥 <span id="apiKeyCount" class="credential-group-badge" style="margin-left:0.35rem;">0</span></h3>
+                        <div>
+                            <button class="btn btn-secondary" id="verifyAllKeysBtn" onclick="verifyAllApiKeys()" style="margin-right: 0.5rem;"
+                                    title="逐条拿密钥真实请求一次上游 API，判断是否可用（会消耗极少量额度）">
+                                <i class="fas fa-vial"></i> 全部检测
+                            </button>
+                            <button class="btn btn-primary" onclick="loadApiKeys()">
+                                <i class="fas fa-sync-alt"></i> 刷新列表
+                            </button>
+                        </div>
+                    </div>
+                    <p class="wb-hint">
+                        密钥保存在本机 <code>config/api_keys.json</code>（仅当前用户可读，不会提交到仓库）。
+                        「设为主应用」会同时把主应用认证模式切换为 API Key。
+                    </p>
+                    <div id="apiKeysList" class="loading">
+                        <i class="fas fa-spinner fa-spin"></i>
+                        <div>加载中...</div>
+                    </div>
+                </div>
+            </div>
+
             <!-- API测试面板 -->
             <div id="api-test" class="tab-panel">
                 <div class="card api-test">
@@ -2210,6 +2396,9 @@
                         <div class="wb-field" id="wbApiKeyField">
                             <label for="wbApiKey">CodeBuddy API Key</label>
                             <input type="text" id="wbApiKey" placeholder="ck_...">
+                            <select id="wbKeyPick" class="form-input key-pick" onchange="pickSavedKey(this, 'wbApiKey')">
+                                <option value="">从密钥管理选择…</option>
+                            </select>
                             <small class="wb-hint-sm" id="wbAuthModeHint"></small>
                         </div>
                         <div class="wb-config-actions">
@@ -2282,6 +2471,9 @@
                         <div class="wb-field" id="apiKeyField">
                             <label>CodeBuddy API Key</label>
                             <input type="text" id="instApiKey" placeholder="ck_...">
+                            <select id="instKeyPick" class="form-input key-pick" onchange="pickSavedKey(this, 'instApiKey')">
+                                <option value="">从密钥管理选择…</option>
+                            </select>
                         </div>
                         <div class="wb-field hidden" id="tokenField">
                             <label>选择凭证（可多选）</label>
@@ -2301,6 +2493,37 @@
                         <div>
                             <button class="btn btn-secondary" onclick="closeInstanceForm()">取消</button>
                             <button class="btn btn-primary" id="instanceSaveBtn" onclick="saveInstance()">保存</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 密钥编辑弹窗 -->
+            <div id="keyModal" class="wb-modal hidden">
+                <div class="wb-modal-box">
+                    <div class="wb-modal-head">
+                        <h3>编辑密钥</h3>
+                        <button class="wb-close" onclick="closeKeyEdit()">&times;</button>
+                    </div>
+                    <div class="wb-modal-body">
+                        <div class="wb-field">
+                            <label>账号名称 / 标识</label>
+                            <input type="text" id="keyEditName" placeholder="例如：user@gmail.com / 工作账号" autocomplete="off">
+                        </div>
+                        <div class="wb-field">
+                            <label>API Key</label>
+                            <input type="text" id="keyEditValue" placeholder="ck_..." autocomplete="off">
+                        </div>
+                        <div class="wb-field">
+                            <label>备注（可选）</label>
+                            <input type="text" id="keyEditNote" placeholder="例如：套餐、用途">
+                        </div>
+                    </div>
+                    <div class="wb-modal-foot">
+                        <span id="keyFormError" class="wb-error"></span>
+                        <div>
+                            <button class="btn btn-secondary" onclick="closeKeyEdit()">取消</button>
+                            <button class="btn btn-primary" id="keySaveBtn" onclick="saveKeyEdit()">保存</button>
                         </div>
                     </div>
                 </div>
@@ -2513,6 +2736,7 @@
             workbench: ['工作台', '主应用与多开实例管理'],
             dashboard: ['仪表板', '调用统计与用量概览'],
             credentials: ['凭证管理', 'API Key 与 Token 轮换池'],
+            keys: ['密钥管理', '各账号 API Key 的保存、切换与检测'],
             'api-test': ['API 测试', '向当前实例直接发送请求'],
             settings: ['设置', '服务参数与运行偏好'],
         };
@@ -2589,6 +2813,8 @@
                 loadDashboard();
             } else if (tabId === 'credentials') {
                 loadCredentials();
+            } else if (tabId === 'keys') {
+                loadApiKeys();
             } else if (tabId === 'settings') {
                 loadSettings();
             } else if (tabId === 'workbench') {
@@ -2705,6 +2931,9 @@
                 loadDashboard();
                 if (document.getElementById('credentials').classList.contains('active')) {
                     loadCredentials();
+                }
+                if (document.getElementById('keys').classList.contains('active')) {
+                    loadApiKeys();
                 }
             }).catch(function() {});
         }
@@ -3589,6 +3818,410 @@
             }
         }
 
+        // ---- 密钥管理 ----
+        let apiKeysCache = [];
+        let editingKeyId = null;
+        const keyRevealed = new Set();
+        const API_KEY_TEST_STORE = 'cb2api.keyTestResults';
+
+        function loadKeyTestResults() {
+            try {
+                const parsed = JSON.parse(localStorage.getItem(API_KEY_TEST_STORE) || '{}');
+                return (parsed && typeof parsed === 'object') ? parsed : {};
+            } catch (e) {
+                return {};
+            }
+        }
+
+        function saveKeyTestResults(results) {
+            try {
+                localStorage.setItem(API_KEY_TEST_STORE, JSON.stringify(results || {}));
+            } catch (e) { /* 隐私模式忽略 */ }
+        }
+
+        function renderKeyLamp(key) {
+            const saved = loadKeyTestResults()[key.id];
+            if (!saved) {
+                return `<span class="cred-lamp idle" title="尚未检测"></span>` +
+                       `<span class="cred-lamp-note">未测试</span>`;
+            }
+            const state = saved.valid ? 'ok' : 'bad';
+            const note = saved.valid ? '可用' : '不可用';
+            const when = saved.checked_at ? new Date(saved.checked_at * 1000).toLocaleString() : '';
+            const title = `${saved.reason || note}${when ? `（检测于 ${when}）` : ''}`;
+            return `<span class="cred-lamp ${state}" title="${escapeHtml(title)}"></span>` +
+                   `<span class="cred-lamp-note">${escapeHtml(note)}</span>`;
+        }
+
+        async function loadApiKeys() {
+            const box = document.getElementById('apiKeysList');
+            if (!box) return;
+            box.classList.remove('loading');
+            box.innerHTML = '<div class="loading"><i class="fas fa-spinner fa-spin"></i><div>加载中...</div></div>';
+            try {
+                const data = await apiFetch('/keys');
+                apiKeysCache = data.keys || [];
+                displayApiKeys();
+                refreshSavedKeyPickers(apiKeysCache);
+            } catch (e) {
+                box.innerHTML = `<div class="status status-error">加载失败：${escapeHtml(e.message)}</div>`;
+            }
+        }
+
+        function displayApiKeys() {
+            const box = document.getElementById('apiKeysList');
+            if (!box) return;
+            const countEl = document.getElementById('apiKeyCount');
+            if (countEl) countEl.textContent = String(apiKeysCache.length);
+            if (!apiKeysCache.length) {
+                box.innerHTML = `<div class="wb-empty">还没有保存任何账号的 API Key。请在上方「新增密钥」中添加。</div>`;
+                return;
+            }
+            const testResults = loadKeyTestResults();
+            box.innerHTML = `<div class="key-grid">` + apiKeysCache.map(key => {
+                const visible = keyRevealed.has(key.id);
+                const shown = visible ? key.api_key : (key.api_key_masked || '');
+                const usage = key.usage || {};
+                const badges = [];
+                if (usage.is_main) {
+                    badges.push(`<span class="key-badge main">主应用${usage.main_auth_mode === 'api_key' ? '使用中' : '已配置'}</span>`);
+                }
+                if ((usage.instances || []).length) {
+                    badges.push(`<span class="key-badge inst">实例：${escapeHtml(usage.instances.join('、'))}</span>`);
+                }
+                const savedTest = testResults[key.id];
+                let statusText = savedTest
+                    ? (savedTest.reason || (savedTest.valid ? '可用' : '不可用'))
+                    : '尚未检测';
+                if (savedTest && savedTest.valid && savedTest.sample) {
+                    statusText += ` · 输出：${savedTest.sample}`;
+                }
+                const statusClass = savedTest ? (savedTest.valid ? 'ok' : 'bad') : '';
+                const mainActive = usage.is_main && usage.main_auth_mode === 'api_key';
+                const activateBtn = mainActive
+                    ? `<button class="btn btn-secondary" disabled title="主应用正在使用该密钥"><i class="fas fa-check-circle"></i> 主应用使用中</button>`
+                    : `<button class="btn btn-primary" onclick="activateApiKey('${escapeHtml(key.id)}')" title="设为主应用密钥（会切换为 API Key 模式）"><i class="fas fa-bullseye"></i> 设为主应用</button>`;
+                const updatedText = key.updated_at
+                    ? '更新于 ' + new Date(key.updated_at * 1000).toLocaleDateString()
+                    : '';
+                return `
+                <div class="key-card" data-key-id="${escapeHtml(key.id)}">
+                    <div class="key-card-top">
+                        <div style="min-width: 0;">
+                            <div class="key-card-name">
+                                <i class="fas fa-id-card" style="color: var(--primary-color);"></i>
+                                ${escapeHtml(key.name)}
+                                ${badges.join('')}
+                            </div>
+                            <div class="key-card-sub">
+                                ${key.note ? escapeHtml(key.note) + (updatedText ? ' · ' : '') : ''}${updatedText}
+                            </div>
+                        </div>
+                        <div style="text-align: right; flex-shrink: 0;">${renderKeyLamp(key)}</div>
+                    </div>
+                    <div class="key-value-row">
+                        <code class="key-value" id="keyValue-${escapeHtml(key.id)}">${escapeHtml(shown)}</code>
+                        <button class="key-icon-btn" onclick="toggleKeyVisibility('${escapeHtml(key.id)}')" title="${visible ? '隐藏密钥' : '显示完整密钥'}">
+                            <i class="fas ${visible ? 'fa-eye-slash' : 'fa-eye'}"></i>
+                        </button>
+                        <button class="key-icon-btn" onclick="copyApiKey('${escapeHtml(key.id)}')" title="复制 API Key">
+                            <i class="fas fa-copy"></i>
+                        </button>
+                    </div>
+                    <div class="key-test-status ${statusClass}" id="keyTestStatus-${escapeHtml(key.id)}">${escapeHtml(statusText)}</div>
+                    <div class="key-actions">
+                        <button class="btn btn-success" onclick="testApiKey('${escapeHtml(key.id)}', this)" title="真实请求一次上游 API 检测密钥是否可用">
+                            <i class="fas fa-vial"></i> 测试
+                        </button>
+                        ${activateBtn}
+                        <button class="btn btn-secondary" onclick="openKeyEdit('${escapeHtml(key.id)}')" title="编辑账号名称 / API Key / 备注">
+                            <i class="fas fa-pen"></i> 编辑
+                        </button>
+                        <button class="btn btn-danger" onclick="deleteApiKey('${escapeHtml(key.id)}')" title="删除该账号密钥">
+                            <i class="fas fa-trash"></i> 删除
+                        </button>
+                    </div>
+                </div>`;
+            }).join('') + `</div>`;
+        }
+
+        async function createApiKey() {
+            const nameEl = document.getElementById('keyName');
+            const valueEl = document.getElementById('keyValue');
+            const noteEl = document.getElementById('keyNote');
+            const name = (nameEl.value || '').trim();
+            const apiKey = (valueEl.value || '').trim();
+            const note = (noteEl.value || '').trim();
+            if (!name) { showNotification('请填写账号名称', 'error'); nameEl.focus(); return; }
+            if (!apiKey) { showNotification('请填写 API Key', 'error'); valueEl.focus(); return; }
+            if (/\s/.test(apiKey)) { showNotification('API Key 不能包含空白字符', 'error'); valueEl.focus(); return; }
+
+            const btn = document.getElementById('addKeyBtn');
+            const original = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 添加中...';
+            try {
+                const r = await apiFetch('/keys', {
+                    method: 'POST',
+                    body: JSON.stringify({ name, api_key: apiKey, note }),
+                });
+                showNotification(escapeHtml(r.message || '密钥已添加'), 'success');
+                nameEl.value = '';
+                valueEl.value = '';
+                noteEl.value = '';
+                await loadApiKeys();
+            } catch (e) {
+                showNotification('添加失败：' + escapeHtml(e.message), 'error', 8000);
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = original;
+            }
+        }
+
+        function toggleKeyVisibility(id) {
+            if (keyRevealed.has(id)) keyRevealed.delete(id);
+            else keyRevealed.add(id);
+            displayApiKeys();
+        }
+
+        async function copyApiKey(id) {
+            const key = apiKeysCache.find(k => k.id === id);
+            if (!key) return;
+            try {
+                if (navigator.clipboard && window.isSecureContext !== false) {
+                    await navigator.clipboard.writeText(key.api_key);
+                } else {
+                    const ta = document.createElement('textarea');
+                    ta.value = key.api_key;
+                    ta.style.position = 'fixed';
+                    ta.style.opacity = '0';
+                    document.body.appendChild(ta);
+                    ta.select();
+                    const ok = document.execCommand('copy');
+                    document.body.removeChild(ta);
+                    if (!ok) throw new Error('copy rejected');
+                }
+                showNotification('API Key 已复制', 'success');
+            } catch (e) {
+                showNotification('复制失败，请点击眼睛图标显示后手动复制', 'error');
+            }
+        }
+
+        async function testApiKey(id, btn) {
+            const key = apiKeysCache.find(k => k.id === id);
+            if (!key) return;
+            const original = btn ? btn.innerHTML : '';
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<span class="btn-inline-spinner"></span>';
+            }
+            const statusEl = document.getElementById('keyTestStatus-' + id);
+            if (statusEl) {
+                statusEl.className = 'key-test-status';
+                statusEl.textContent = '正在请求上游检测…';
+            }
+            const lamp = document.querySelector(`.key-card[data-key-id="${id}"] .cred-lamp`);
+            if (lamp) lamp.className = 'cred-lamp checking';
+            try {
+                const r = await apiFetch(`/keys/${id}/test`, { method: 'POST' });
+                const results = loadKeyTestResults();
+                results[id] = {
+                    valid: !!r.valid,
+                    reason: r.reason || '',
+                    sample: r.sample || '',
+                    model: r.model || '',
+                    checked_at: Math.floor(Date.now() / 1000),
+                };
+                saveKeyTestResults(results);
+                displayApiKeys();
+                if (r.valid) {
+                    const sample = r.sample ? `：${escapeHtml(r.sample)}` : '';
+                    showNotification(`✅ 账号 “${escapeHtml(key.name)}” 密钥可用${sample}`, 'success', 7000);
+                } else {
+                    showNotification(`❌ 账号 “${escapeHtml(key.name)}” 密钥不可用 — ${escapeHtml(r.reason || '无输出')}`, 'error', 9000);
+                }
+            } catch (e) {
+                if (statusEl) {
+                    statusEl.className = 'key-test-status bad';
+                    statusEl.textContent = '检测失败：' + e.message;
+                }
+                showNotification('检测失败：' + escapeHtml(e.message), 'error', 8000);
+            } finally {
+                if (btn && document.body.contains(btn)) {
+                    btn.disabled = false;
+                    btn.innerHTML = original;
+                }
+            }
+        }
+
+        async function verifyAllApiKeys() {
+            if (!apiKeysCache.length) {
+                showNotification('还没有可检测的密钥', 'info');
+                return;
+            }
+            const btn = document.getElementById('verifyAllKeysBtn');
+            const original = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 检测中...';
+            const results = loadKeyTestResults();
+            let ok = 0;
+            try {
+                for (const key of apiKeysCache) {
+                    const statusEl = document.getElementById('keyTestStatus-' + key.id);
+                    if (statusEl) {
+                        statusEl.className = 'key-test-status';
+                        statusEl.textContent = '正在请求上游检测…';
+                    }
+                    try {
+                        const r = await apiFetch(`/keys/${key.id}/test`, { method: 'POST' });
+                        results[key.id] = {
+                            valid: !!r.valid,
+                            reason: r.reason || '',
+                            sample: r.sample || '',
+                            model: r.model || '',
+                            checked_at: Math.floor(Date.now() / 1000),
+                        };
+                        if (r.valid) ok++;
+                    } catch (e) {
+                        results[key.id] = {
+                            valid: false,
+                            reason: e.message || '检测失败',
+                            sample: '',
+                            model: '',
+                            checked_at: Math.floor(Date.now() / 1000),
+                        };
+                    }
+                }
+                saveKeyTestResults(results);
+                displayApiKeys();
+                showNotification(
+                    `全部检测完成：${ok}/${apiKeysCache.length} 个密钥可用`,
+                    ok === apiKeysCache.length ? 'success' : 'info',
+                    7000
+                );
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = original;
+            }
+        }
+
+        async function activateApiKey(id) {
+            const key = apiKeysCache.find(k => k.id === id);
+            if (!key) return;
+            if (!confirm(`确定将账号 “${key.name}” 的密钥设为主应用密钥？\n主应用认证模式会切换为 API Key 模式。`)) return;
+            try {
+                const r = await apiFetch(`/keys/${id}/activate`, { method: 'POST' });
+                showNotification(escapeHtml(r.message || '已设为主应用密钥'), 'success', 6000);
+                await loadApiKeys();
+            } catch (e) {
+                showNotification('设置失败：' + escapeHtml(e.message), 'error', 8000);
+            }
+        }
+
+        function openKeyEdit(id) {
+            const key = apiKeysCache.find(k => k.id === id);
+            if (!key) return;
+            editingKeyId = id;
+            document.getElementById('keyEditName').value = key.name || '';
+            document.getElementById('keyEditValue').value = key.api_key || '';
+            document.getElementById('keyEditNote').value = key.note || '';
+            document.getElementById('keyFormError').textContent = '';
+            document.getElementById('keyModal').classList.remove('hidden');
+        }
+
+        function closeKeyEdit() {
+            document.getElementById('keyModal').classList.add('hidden');
+            editingKeyId = null;
+        }
+
+        async function saveKeyEdit() {
+            if (!editingKeyId) return;
+            const errBox = document.getElementById('keyFormError');
+            errBox.textContent = '';
+            const name = document.getElementById('keyEditName').value.trim();
+            const apiKey = document.getElementById('keyEditValue').value.trim();
+            const note = document.getElementById('keyEditNote').value.trim();
+            if (!name) { errBox.textContent = '账号名称不能为空。'; return; }
+            if (!apiKey) { errBox.textContent = 'API Key 不能为空。'; return; }
+            if (/\s/.test(apiKey)) { errBox.textContent = 'API Key 不能包含空白字符。'; return; }
+
+            const btn = document.getElementById('keySaveBtn');
+            const original = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = '保存中...';
+            try {
+                const r = await apiFetch(`/keys/${editingKeyId}`, {
+                    method: 'PUT',
+                    body: JSON.stringify({ name, api_key: apiKey, note }),
+                });
+                const results = loadKeyTestResults();
+                delete results[editingKeyId];
+                saveKeyTestResults(results);
+                showNotification(escapeHtml(r.message || '密钥已更新'), 'success', 6000);
+                closeKeyEdit();
+                await loadApiKeys();
+            } catch (e) {
+                errBox.textContent = e.message;
+            } finally {
+                btn.disabled = false;
+                btn.textContent = original;
+            }
+        }
+
+        async function deleteApiKey(id) {
+            const key = apiKeysCache.find(k => k.id === id);
+            if (!key) return;
+            const usage = key.usage || {};
+            let message = `确定删除账号 “${key.name}” 的密钥？此操作不可撤销。`;
+            if (usage.is_main) {
+                message += '\n该密钥正被主应用使用，删除后主应用的 API Key 会被清空。';
+            }
+            if ((usage.instances || []).length) {
+                message += `\n该密钥也被实例使用：${usage.instances.join('、')}（实例中的配置不会被自动修改）。`;
+            }
+            if (!confirm(message)) return;
+            try {
+                const r = await apiFetch(`/keys/${id}`, { method: 'DELETE' });
+                const results = loadKeyTestResults();
+                delete results[id];
+                saveKeyTestResults(results);
+                keyRevealed.delete(id);
+                showNotification(escapeHtml(r.message || '密钥已删除'), 'success', 6000);
+                await loadApiKeys();
+            } catch (e) {
+                showNotification('删除失败：' + escapeHtml(e.message), 'error', 8000);
+            }
+        }
+
+        async function refreshSavedKeyPickers(keys) {
+            let list = keys || apiKeysCache;
+            if (!keys) {
+                try {
+                    const data = await apiFetch('/keys');
+                    list = data.keys || [];
+                    apiKeysCache = list;
+                } catch (e) {
+                    list = apiKeysCache || [];
+                }
+            }
+            ['wbKeyPick', 'instKeyPick'].forEach(selId => {
+                const sel = document.getElementById(selId);
+                if (!sel) return;
+                sel.innerHTML = '<option value="">从密钥管理选择…</option>' + (list || []).map(k =>
+                    `<option value="${escapeHtml(k.api_key)}">${escapeHtml(k.name)}（${escapeHtml(k.api_key_masked || '')}）</option>`
+                ).join('');
+                sel.value = '';
+            });
+        }
+
+        function pickSavedKey(select, targetId) {
+            const value = select.value;
+            if (!value) return;
+            const input = document.getElementById(targetId);
+            if (input) input.value = value;
+            select.value = '';
+        }
+
         // API测试功能
         // 测试请求走的是相对路径，所以永远发往「当前打开的这个实例」。
         // 多开时页面上必须写清楚这一点，否则无法判断测的是哪个端口。
@@ -4339,6 +4972,7 @@
                 const data = await apiFetch('/instances');
                 instancesCache = data.instances || [];
                 renderInstances();
+                refreshSavedKeyPickers();
             } catch (e) {
                 box.innerHTML = `<div class="wb-empty">加载失败：${escapeHtml(e.message)}</div>`;
             }
@@ -4795,7 +5429,10 @@
             });
 
             document.getElementById('instanceModal').classList.remove('hidden');
-            await loadCredentialPool(inst ? (inst.token_names || []) : []);
+            await Promise.all([
+                loadCredentialPool(inst ? (inst.token_names || []) : []),
+                refreshSavedKeyPickers(),
+            ]);
             onAuthModeChange();
         }
 

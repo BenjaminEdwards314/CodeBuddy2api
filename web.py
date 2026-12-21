@@ -13,6 +13,7 @@ from src.codebuddy_router import router as codebuddy_router, lifecycle_manager
 from src.codebuddy_auth_router import router as codebuddy_auth_router
 from src.settings_router import router as settings_router
 from src.instances_router import router as instances_router
+from src.api_keys_router import router as api_keys_router
 from src.frontend_router import router as frontend_router
 from src.anthropic_router import router as anthropic_router, anthropic_exception_handler
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -84,7 +85,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="CodeBuddy2API",
     description="CodeBuddy API proxy with OpenAI-compatible interface",
-    version="1.1.7",
+    version="1.1.8",
     lifespan=lifespan
 )
 
@@ -146,6 +147,13 @@ app.include_router(
     tags=["Instance Management"]
 )
 
+# 挂载 API Key 管理路由
+app.include_router(
+    api_keys_router,
+    prefix="/api",
+    tags=["API Key Management"]
+)
+
 # 健康检查端点
 @app.get("/health")
 async def health_check():
@@ -158,7 +166,7 @@ async def root():
     """根路径信息"""
     return {
         "service": "CodeBuddy2API",
-        "version": "1.1.7",
+        "version": "1.1.8",
         "description": "CodeBuddy API proxy with OpenAI-compatible interface",
         "endpoints": {
             "models": "/codebuddy/v1/models",

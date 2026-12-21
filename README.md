@@ -13,6 +13,7 @@
     - **服务访问认证**：通过环境变量设置密码，保护整个代理服务。
     - **CodeBuddy 官方认证**：在后端安全地管理和使用 CodeBuddy 的 `Bearer Token`。
 - 🔄 **凭证自动轮换**：支持在 `.codebuddy_creds` 目录中配置多个 CodeBuddy 认证凭证，服务会自动轮换使用，有效提高可用性和分担请求压力。
+- 🗂️ **密钥管理**：按账号维护多套 CodeBuddy API Key，支持新增/编辑/删除、可用性检测、设为主应用密钥以及多开实例快速选择。
 - 🌐 **Web 管理界面**：内置一个美观、易用的 Web UI，方便用户管理凭证、测试 API 和查看服务状态。
 
 ## 🚀 快速开始
@@ -191,6 +192,27 @@ cp -R dist/CodeBuddy2API.app /Applications/
 > 注意：模型列表由 `CODEBUDDY_MODELS` 配置决定（逗号分隔，可在设置页修改），
 > 新增模型只需更新该配置，无需修改代码。
 
+## 🔑 密钥管理
+
+管理面板 → 「密钥管理」标签页用于按账号维护 CodeBuddy API Key：
+
+- **新增 / 编辑 / 删除**：记录账号名称（邮箱、手机号或备注）、API Key 与可选备注；
+  密钥保存在本地 `config/api_keys.json`（仅当前用户可读，权限 600，已被
+  `.gitignore` 忽略，不会提交到仓库）。
+- **可用性检测**：点击单条「测试」或「全部检测」会拿该密钥真实请求一次上游 API
+  （探测模型 `hy4flash-free`，回退 `hy4flash` / `hy4std`），状态灯显示可用（绿）/
+  不可用（红）与原因，检测结果保存在浏览器本地。
+- **设为主应用密钥**：一键写入主应用 `CODEBUDDY_API_KEY` 并把认证模式切换为
+  API Key 模式；编辑或删除正在被主应用使用的密钥时，会自动同步新密钥或清空主应用
+  配置，并在确认框中提示。
+- **引用情况**：卡片上标注「主应用使用中 / 已配置」以及使用该密钥的多开实例名称。
+- **快速选用**：工作台主应用配置与新建/编辑实例的 API Key 输入框下方提供
+  「从密钥管理选择…」下拉框。
+- 首次打开会自动把主应用当前配置的 API Key 导入为「默认账号」，方便统一维护。
+
+> 这里维护的是上游 CodeBuddy 账号的 API Key；客户端连接本代理时仍然使用主应用的
+> **访问密码**作为 `Authorization: Bearer`。
+
 ## 🧩 多开实例（工作台）
 
 管理面板 → **工作台** 标签页可以创建多个相互独立的代理实例，每个实例：
@@ -315,6 +337,8 @@ codebuddy2api/
 │   ├── codebuddy_router.py        # 核心API路由 (v1) - 已重构优化
 │   ├── frontend_router.py         # Web管理界面的路由
 │   ├── settings_router.py         # 设置管理路由
+│   ├── api_key_manager.py         # 各账号 API Key 本地存储管理
+│   ├── api_keys_router.py         # 密钥管理路由
 │   ├── usage_stats_manager.py     # 使用统计管理器
 │   └── keyword_replacer.py        # 关键词替换模块
 ├── frontend/
