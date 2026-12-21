@@ -32,7 +32,7 @@
             --border-dark: rgba(236, 235, 232, 0.12);
             --muted-light: #6b6f76;
             --muted-dark: #a2a6ad;
-            --sidebar-width: 280px;
+            --sidebar-width: 216px;
 
             /* 阴影与圆角，统一质感 */
             --shadow-sm: 0 1px 2px rgba(24, 20, 15, 0.04);
@@ -99,38 +99,133 @@
             gap: 1rem;
         }
 
-        /* 主要内容区域 */
+        /* 主要内容区域：与左侧栏并排 */
         .main-content {
-            padding: 2.25rem 2rem 3rem;
+            flex: 1 1 auto;
+            min-width: 0;
+            padding: 1.35rem 1.6rem 2.5rem;
             max-width: 1400px;
             margin-left: auto;
             margin-right: auto;
         }
 
-        /* 导航标签 */
-        /* 顶部导航：贴合页面原有观感，滚动时保持固定。
-           不使用 backdrop-filter —— 它与 sticky 同用会在滚动时反复重绘，产生抖动。 */
-        .nav-tabs {
+        /* 内容区顶部标题栏 */
+        .content-head {
             display: flex;
             align-items: center;
-            gap: 0.25rem;
-            margin: 0 0 1.75rem;
-            padding: 0.4rem 0.5rem;
-            background: var(--card-light);
-            border: 1px solid var(--border-light);
-            border-radius: var(--radius-lg);
-            box-shadow: var(--shadow-sm);
-            position: sticky;
-            /* 与静止位置重合：起始就在 2.25rem 处，滚动时零位移，
-               同时保留距窗口顶部的呼吸空间（不被窗口边缘贴住）。 */
-            top: 2.25rem;
-            z-index: 60;
+            justify-content: space-between;
+            gap: 1rem;
+            margin-bottom: 1.1rem;
         }
-        body.dark .nav-tabs {
+        .content-title {
+            font-size: 1.05rem; font-weight: 650;
+            letter-spacing: 0.01em;
+        }
+        .content-sub {
+            margin-top: 0.16rem;
+            font-size: 0.79rem; color: var(--secondary-color);
+        }
+
+        /* 左侧栏导航（cc-switch 风格：窄栏 + 分组 + 可收起） */
+        #dashboardPage { display: flex; align-items: flex-start; }
+
+        .sidebar {
+            width: var(--sidebar-width);
+            flex: 0 0 auto;
+            position: sticky;
+            top: 0;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            gap: 0.15rem;
+            overflow-y: auto;
+            padding: 0.85rem 0.7rem;
+            background: var(--card-light);
+            border-right: 1px solid var(--border-light);
+            z-index: 80;
+            transition: width 0.22s var(--ease), padding 0.22s var(--ease);
+        }
+        body.dark .sidebar {
             background: var(--card-dark);
             border-color: var(--border-dark);
         }
-        .nav-spacer { flex: 1; }
+
+        .sidebar-brand {
+            display: flex; align-items: center; gap: 0.5rem;
+            padding: 0.15rem 0.45rem 0.6rem;
+            font-size: 0.97rem; font-weight: 700;
+            color: var(--text-light);
+            white-space: nowrap;
+        }
+        .sidebar-brand > i { color: var(--primary-color); font-size: 1rem; flex: 0 0 auto; }
+        .sidebar-brand-text {
+            flex: 1 1 auto; min-width: 0;
+            overflow: hidden; text-overflow: ellipsis;
+        }
+        body.dark .sidebar-brand { color: var(--text-dark); }
+
+        .sidebar-collapse {
+            flex: 0 0 auto;
+            width: 1.55rem; height: 1.55rem;
+            display: inline-flex; align-items: center; justify-content: center;
+            border: none; border-radius: 0.4rem;
+            background: transparent; color: var(--secondary-color);
+            cursor: pointer; font-size: 0.72rem;
+            transition: background 0.18s var(--ease), color 0.18s var(--ease);
+        }
+        .sidebar-collapse:hover { background: var(--primary-soft); color: var(--primary-color); }
+        .sidebar-collapse i { transition: transform 0.22s var(--ease); }
+
+        .sidebar-label {
+            padding: 0.5rem 0.65rem 0.28rem;
+            font-size: 0.69rem; font-weight: 600;
+            letter-spacing: 0.08em; text-transform: uppercase;
+            color: var(--muted-light);
+        }
+        body.dark .sidebar-label { color: var(--muted-dark); }
+
+        .sidebar-nav {
+            display: flex; flex-direction: column; gap: 0.15rem;
+            flex: 1 1 auto; min-height: 0;
+        }
+
+        .sidebar-foot {
+            display: flex; flex-direction: row; align-items: center;
+            gap: 0.25rem;
+            margin-top: 0.3rem; padding-top: 0.5rem;
+            border-top: 1px solid var(--border-light);
+        }
+        body.dark .sidebar-foot { border-color: var(--border-dark); }
+
+        /* 设置与主题/退出并排一行：三者同尺寸，只留图标 */
+        .sidebar-foot .nav-tab {
+            flex: 0 0 auto;
+            width: 2.1rem;
+            height: 2.1rem;
+            padding: 0;
+            justify-content: center;
+        }
+
+        .sidebar-actions {
+            display: flex; align-items: center; gap: 0.15rem;
+            flex: 0 0 auto;
+        }
+
+        /* 收起后只留图标 */
+        .sidebar.collapsed { width: 4rem; padding-left: 0.45rem; padding-right: 0.45rem; }
+        .sidebar.collapsed .sidebar-brand {
+            flex-direction: column; gap: 0.35rem;
+            padding-left: 0; padding-right: 0;
+        }
+        .sidebar.collapsed .sidebar-brand-text,
+        .sidebar.collapsed .nav-tab span,
+        .sidebar.collapsed .sidebar-label { display: none; }
+        .sidebar.collapsed .nav-tab { justify-content: center; padding-left: 0; padding-right: 0; }
+        .sidebar.collapsed .sidebar-collapse i { transform: rotate(180deg); }
+        /* 收起后窄栏放不下一行，底部改竖排 */
+        .sidebar.collapsed .sidebar-foot { flex-direction: column; align-items: center; }
+        .sidebar.collapsed .sidebar-actions { flex-direction: column; align-items: center; }
+
         .nav-icon-btn {
             width: 2.1rem; height: 2.1rem;
             display: inline-flex; align-items: center; justify-content: center;
@@ -148,48 +243,42 @@
         .nav-icon-btn:active { transform: translateY(0) scale(0.95); }
         body.dark .nav-icon-btn:hover { color: #d9b384; background: rgba(168,118,62,0.18); }
 
-        body.dark .nav-tabs {
-            border-bottom-color: var(--border-dark);
-        }
-
         .nav-tab {
-            position: relative;
-            padding: 0.6rem 1.15rem;
+            display: flex;
+            align-items: center;
+            gap: 0.55rem;
+            width: 100%;
+            padding: 0.5rem 0.65rem;
             background: transparent;
             border: none;
-            border-radius: 0.65rem;
+            border-radius: 0.5rem;
             color: var(--secondary-color);
             cursor: pointer;
             font-weight: 500;
-            font-size: 0.92rem;
+            font-size: 0.87rem;
+            text-align: left;
             letter-spacing: 0.01em;
-            transition: color 0.25s var(--ease), background 0.25s var(--ease), transform 0.18s var(--ease);
+            transition: color 0.2s var(--ease), background 0.2s var(--ease);
         }
-        .nav-tab i { margin-right: 0.35rem; opacity: 0.85; transition: transform 0.25s var(--ease); }
-        .nav-tab:hover { color: var(--primary-color); background: var(--primary-soft); }
-        .nav-tab:hover i { transform: translateY(-1px) scale(1.06); }
-        .nav-tab:active { transform: scale(0.97); }
+        .nav-tab span {
+            flex: 1 1 auto; min-width: 0;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .nav-tab i {
+            width: 1.05rem; text-align: center;
+            opacity: 0.9; flex: 0 0 auto;
+            transition: transform 0.2s var(--ease);
+        }
+        .nav-tab:hover { color: var(--text-light); background: rgba(27, 29, 34, 0.045); }
+        .nav-tab:hover i { transform: translateY(-1px); }
+        .nav-tab:active { transform: scale(0.98); }
         .nav-tab.active {
-            color: var(--primary-color);
-            background: var(--primary-soft);
+            color: var(--text-light);
+            background: rgba(27, 29, 34, 0.065);
             font-weight: 600;
         }
-        .nav-tab.active::after {
-            content: "";
-            position: absolute;
-            left: 50%; bottom: 0.28rem;
-            width: 1.15rem; height: 2px;
-            border-radius: 2px;
-            background: var(--primary-color);
-            transform: translateX(-50%);
-            animation: tabUnderline 0.32s var(--ease);
-        }
-        @keyframes tabUnderline {
-            from { width: 0; opacity: 0; }
-            to   { width: 1.15rem; opacity: 1; }
-        }
-        body.dark .nav-tab.active { color: #d9b384; background: rgba(168,118,62,0.16); }
-        body.dark .nav-tab:hover { color: #d9b384; background: rgba(168,118,62,0.12); }
+        body.dark .nav-tab:hover { color: var(--text-dark); background: rgba(236, 235, 232, 0.06); }
+        body.dark .nav-tab.active { color: var(--text-dark); background: rgba(236, 235, 232, 0.10); }
 
         /* 标签面板 */
         .tab-panel {
@@ -773,37 +862,64 @@
             }
         }
 
-        @media (max-width: 768px) {
-            .header {
-                padding: 1rem;
-                flex-direction: column;
-                gap: 1rem;
-            }
+        /* 窄屏：左侧栏收为顶部横向导航 */
+        @media (max-width: 900px) {
+            #dashboardPage { flex-direction: column; }
 
-            .header h1 {
-                font-size: 1.2rem;
-            }
-
-            .header-controls {
-                justify-content: center;
+            .sidebar,
+            .sidebar.collapsed {
                 width: 100%;
+                height: auto;
+                position: sticky;
+                top: 0;
+                flex-direction: row;
+                align-items: center;
+                gap: 0.4rem;
+                padding: 0.5rem 0.7rem;
+                border-right: none;
+                border-bottom: 1px solid var(--border-light);
+                overflow-x: auto;
+            }
+            body.dark .sidebar { border-bottom-color: var(--border-dark); }
+
+            .sidebar-brand,
+            .sidebar-collapse,
+            .sidebar-label { display: none; }
+
+            .sidebar-nav {
+                flex-direction: row;
+                overflow-x: auto;
+                gap: 0.15rem;
             }
 
-            .main-content {
-                padding: 1rem;
-                margin-top: 120px;
-            }
-
-            .nav-tabs {
-                flex-wrap: wrap;
-                gap: 0.25rem;
+            /* 窄屏下收起态无意义，恢复文字 */
+            .sidebar.collapsed .nav-tab span { display: inline; }
+            .sidebar.collapsed .nav-tab {
+                justify-content: flex-start;
+                padding: 0.45rem 0.65rem;
             }
 
             .nav-tab {
-                flex: 1;
-                min-width: auto;
-                padding: 0.5rem 0.75rem;
-                font-size: 0.9rem;
+                width: auto;
+                padding: 0.45rem 0.65rem;
+                font-size: 0.85rem;
+            }
+
+            .sidebar-foot {
+                flex-direction: row;
+                align-items: center;
+                padding-top: 0;
+                margin-top: 0;
+                border-top: none;
+            }
+            /* 顶部横条里设置按钮不必撑满 */
+            .sidebar-foot .nav-tab { flex: 0 0 auto; }
+            .sidebar-actions { padding: 0; }
+        }
+
+        @media (max-width: 768px) {
+            .main-content {
+                padding: 1rem;
             }
 
             .stats-grid {
@@ -1655,35 +1771,53 @@
 
     <!-- 主仪表盘页面 -->
     <div id="dashboardPage" class="hidden">
-        <!-- 顶部导航 -->
-        <!-- 主要内容 -->
-        <main class="main-content">
-            <!-- 导航标签 -->
-            <div class="nav-tabs">
-                <button class="nav-tab active" onclick="showTab('workbench')">
-                    <i class="fas fa-layer-group"></i> 工作台
-                </button>
-                <button class="nav-tab" onclick="showTab('dashboard')">
-                    <i class="fas fa-tachometer-alt"></i> 仪表板
-                </button>
-                <button class="nav-tab" onclick="showTab('credentials')">
-                    <i class="fas fa-key"></i> 凭证管理
-                </button>
-                <button class="nav-tab" onclick="showTab('api-test')">
-                    <i class="fas fa-flask"></i> API 测试
-                </button>
-                <button class="nav-tab" onclick="showTab('settings')">
-                    <i class="fas fa-cog"></i> 设置
-                </button>
-                <div class="nav-spacer"></div>
-                <button class="nav-icon-btn" onclick="toggleTheme()" title="切换主题">
-                    <i class="fas fa-moon" id="themeIcon"></i>
-                </button>
-                <button class="nav-icon-btn" onclick="logout()" title="退出登录">
-                    <i class="fas fa-sign-out-alt"></i>
+        <!-- 左侧导航 -->
+        <aside class="sidebar" id="appSidebar">
+            <div class="sidebar-brand">
+                <i class="fas fa-cube"></i>
+                <span class="sidebar-brand-text">CodeBuddy2API</span>
+                <button class="sidebar-collapse" onclick="toggleSidebar()" title="收起侧栏">
+                    <i class="fas fa-angles-left"></i>
                 </button>
             </div>
+            <nav class="sidebar-nav">
+                <div class="sidebar-label">管理</div>
+                <button class="nav-tab active" onclick="showTab('workbench')">
+                    <i class="fas fa-layer-group"></i><span>工作台</span>
+                </button>
+                <button class="nav-tab" onclick="showTab('dashboard')">
+                    <i class="fas fa-tachometer-alt"></i><span>仪表板</span>
+                </button>
+                <button class="nav-tab" onclick="showTab('credentials')">
+                    <i class="fas fa-key"></i><span>凭证管理</span>
+                </button>
+                <button class="nav-tab" onclick="showTab('api-test')">
+                    <i class="fas fa-flask"></i><span>API 测试</span>
+                </button>
+            </nav>
+            <div class="sidebar-foot">
+                <button class="nav-tab" onclick="showTab('settings')" title="设置">
+                    <i class="fas fa-cog"></i>
+                </button>
+                <div class="sidebar-actions">
+                    <button class="nav-icon-btn" onclick="toggleTheme()" title="切换主题">
+                        <i class="fas fa-moon" id="themeIcon"></i>
+                    </button>
+                    <button class="nav-icon-btn" onclick="logout()" title="退出登录">
+                        <i class="fas fa-sign-out-alt"></i>
+                    </button>
+                </div>
+            </div>
+        </aside>
 
+        <!-- 主要内容 -->
+        <main class="main-content">
+            <div class="content-head">
+                <div>
+                    <h2 class="content-title" id="contentTitle">工作台</h2>
+                    <p class="content-sub" id="contentSub">主应用与多开实例管理</p>
+                </div>
+            </div>
             <!-- 仪表板面板 -->
             <div id="dashboard" class="tab-panel">
                 <div class="stats-grid">
@@ -2374,6 +2508,58 @@
             }
         }
 
+        // 每个页面的标题与说明（内容区顶部）
+        const TAB_META = {
+            workbench: ['工作台', '主应用与多开实例管理'],
+            dashboard: ['仪表板', '调用统计与用量概览'],
+            credentials: ['凭证管理', 'API Key 与 Token 轮换池'],
+            'api-test': ['API 测试', '向当前实例直接发送请求'],
+            settings: ['设置', '服务参数与运行偏好'],
+        };
+
+        function updateContentHead(tabId) {
+            const meta = TAB_META[tabId];
+            if (!meta) return;
+            const title = document.getElementById('contentTitle');
+            const sub = document.getElementById('contentSub');
+            if (title) title.textContent = meta[0];
+            if (sub) sub.textContent = meta[1];
+        }
+
+        // 左侧栏收起状态（记忆到本地）
+        const SIDEBAR_KEY = 'cb2api.sidebarCollapsed';
+
+        function applySidebarState(collapsed) {
+            const sidebar = document.getElementById('appSidebar');
+            if (!sidebar) return;
+
+            sidebar.classList.toggle('collapsed', collapsed);
+
+            const toggle = sidebar.querySelector('.sidebar-collapse');
+            if (toggle) toggle.title = collapsed ? '展开侧栏' : '收起侧栏';
+
+            // 收起后只剩图标，用 title 补足文字（本身只有图标的按钮保留自带 title）
+            sidebar.querySelectorAll('.nav-tab').forEach(tab => {
+                const label = tab.querySelector('span');
+                if (!label) return;
+                tab.title = collapsed ? label.textContent : '';
+            });
+        }
+
+        function toggleSidebar() {
+            const sidebar = document.getElementById('appSidebar');
+            if (!sidebar) return;
+            const collapsed = !sidebar.classList.contains('collapsed');
+            applySidebarState(collapsed);
+            try { localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0'); } catch (e) { /* 忽略 */ }
+        }
+
+        function initSidebar() {
+            let collapsed = false;
+            try { collapsed = localStorage.getItem(SIDEBAR_KEY) === '1'; } catch (e) { /* 忽略 */ }
+            applySidebarState(collapsed);
+        }
+
         // 标签页切换
         function showTab(tabId) {
             // 隐藏所有面板
@@ -2388,6 +2574,7 @@
             
             // 显示目标面板
             document.getElementById(tabId).classList.add('active');
+            updateContentHead(tabId);
             
             // 激活对应标签（不依赖全局 event，以便非点击场景调用）
             document.querySelectorAll('.nav-tab').forEach(tab => {
@@ -4805,6 +4992,9 @@
            clearTimeout(testModelResizeTimer);
            testModelResizeTimer = setTimeout(syncTestModelLayout, 120);
        });
+
+       // 恢复上次的侧栏收起状态（脚本在 body 末尾，DOM 已就绪）
+       initSidebar();
     </script>
 </body>
 </html>

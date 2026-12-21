@@ -34,6 +34,10 @@ class CodeBuddyTokenManager:
         self.usage_count = 0    # Counter for the current credential usage
         self.manual_selected_index = None  # 手动选择的凭证索引
         self.auto_rotation_enabled = True  # 自动轮换开关，默认开启
+        # 临时不可用凭证：filename -> 截止时间戳。
+        # 额度耗尽(14018)是账号级状态，几分钟内重发不会恢复；不记住就会在
+        # 每次请求的轮换里反复踩到同一条，表现为「时好时坏」且白白浪费时间。
+        self.unhealthy_until: Dict[str, float] = {}
         self.load_all_tokens()
         self.load_state()  # 加载保存的状态
     
@@ -162,15 +166,25 @@ class CodeBuddyTokenManager:
         if not self.credentials:
             return None
         
-        # 过滤掉过期的凭证
+        # 过滤掉过期凭证与临时不可用凭证（额度耗尽/渠道被拒）
         valid_credentials = []
+        healthy_credentials = []
         for i, cred in enumerate(self.credentials):
-            if not self.is_token_expired(cred['data']):
-                valid_credentials.append((i, cred))
-            else:
-                filename = os.path.basename(cred['file_path'])
+            filename = os.path.basename(cred['file_path'])
+            if self.is_token_expired(cred['data']):
                 logger.warning(f"Skipping expired credential: {filename}")
-        
+                continue
+            valid_credentials.append((i, cred))
+            if not self.is_unhealthy(filename):
+                healthy_credentials.append((i, cred))
+
+        # 全部落在不可用窗口内时退回「仅过期过滤」的结果：
+        # 宁可再试一条，也不要在仍有凭证的情况下直接判定无凭证可用。
+        if healthy_credentials:
+            valid_credentials = healthy_credentials
+        elif valid_credentials:
+            logger.warning("所有凭证都处于临时不可用窗口内，本轮仍会尝试其中一条")
+
         if not valid_credentials:
             logger.error("No valid (non-expired) credentials available")
             return None
@@ -239,9 +253,82 @@ class CodeBuddyTokenManager:
         )
         return credential['data']
     
+    def force_next_credential(self) -> Optional[Dict]:
+        """强制切到下一个未过期凭证（忽略轮换计数与手动选择）。
+
+        用于上游 11128 渠道风控：实测不同凭证的渠道审批状态并不一致
+        （同一份 payload，部分凭证 100% 被拦、部分 100% 通过），
+        因此命中风控时换一个凭证重发，比原样重发同一凭证有效得多。
+        """
+        if not self.credentials:
+            return None
+
+        valid_indices = []
+        healthy_indices = []
+        for i, cred in enumerate(self.credentials):
+            if self.is_token_expired(cred['data']):
+                continue
+            valid_indices.append(i)
+            if not self.is_unhealthy(os.path.basename(cred['file_path'])):
+                healthy_indices.append(i)
+        if healthy_indices:
+            valid_indices = healthy_indices
+        if not valid_indices:
+            return None
+
+        try:
+            position = valid_indices.index(self.current_index)
+        except ValueError:
+            position = -1
+
+        next_index = valid_indices[(position + 1) % len(valid_indices)]
+        self.current_index = next_index
+        self.usage_count = 0
+        # 手动选择的凭证既然被上游拦截，就不再强绑定，否则下次又回到它
+        self.manual_selected_index = None
+        self.save_state()
+
+        credential_filename = os.path.basename(self.credentials[next_index]['file_path'])
+        logger.warning(f"11128 渠道风控：切换到下一个凭证 {credential_filename}")
+        return self.credentials[next_index]['data']
+
     def get_all_credentials(self) -> List[Dict]:
         """获取所有凭证"""
         return [cred['data'] for cred in self.credentials]
+
+    def count_valid_credentials(self) -> int:
+        """统计未过期凭证数量
+
+        用于判断上游额度耗尽时是否还有别的凭证可换：只有一条有效凭证时
+        换凭证等于原地重试同一个账号，没有意义。
+        """
+        return len([
+            cred for cred in self.credentials
+            if not self.is_token_expired(cred['data'])
+        ])
+
+    def mark_unhealthy(self, filename: str, ttl_seconds: int = 600, reason: str = "") -> None:
+        """把凭证标记为临时不可用（额度耗尽、渠道被拒等）
+
+        额度是账号级状态，几分钟内不会恢复；不记住就会在每次请求的轮换里
+        反复踩到同一条，表现为「时好时坏」。到期后自动恢复，不需要人工干预。
+        """
+        if not filename:
+            return
+        self.unhealthy_until[filename] = time.time() + ttl_seconds
+        logger.warning(f"凭证 {filename} 标记为暂时不可用（{ttl_seconds}s）: {reason}")
+
+    def is_unhealthy(self, filename: str) -> bool:
+        """凭证是否处于临时不可用窗口内"""
+        if not filename:
+            return False
+        until = self.unhealthy_until.get(filename)
+        if until is None:
+            return False
+        if until <= time.time():
+            self.unhealthy_until.pop(filename, None)
+            return False
+        return True
     
     def get_credentials_info(self) -> List[Dict]:
         """获取所有凭证的详细信息，包括过期状态"""

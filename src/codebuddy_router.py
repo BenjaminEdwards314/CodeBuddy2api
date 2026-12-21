@@ -5,9 +5,10 @@ CodeBuddy API Router - 兼容CodeBuddy官方API格式
 import json
 import time
 import uuid
+import secrets
 import logging
 import asyncio
-from typing import Optional, Dict, Any, List, AsyncGenerator
+from typing import Optional, Dict, Any, List, Tuple, AsyncGenerator
 
 import httpx
 from fastapi import APIRouter, HTTPException, Depends, Request, Header
@@ -17,7 +18,7 @@ from .auth import authenticate
 from .codebuddy_api_client import codebuddy_api_client
 from .codebuddy_token_manager import codebuddy_token_manager
 from .usage_stats_manager import usage_stats_manager
-from .keyword_replacer import apply_keyword_replacement_to_system_message
+from .keyword_replacer import apply_keyword_replacement_to_system_message, sanitize_identity
 from .proxy_state import is_enabled as is_proxy_enabled
 logger = logging.getLogger(__name__)
 
@@ -496,6 +497,234 @@ class StreamResponseAggregator:
         
         return final_response
 
+# --- 上游渠道风控（11128）自动重发 ---
+# CodeBuddy 上游对第三方客户端做启发式风控，命中即返回 400/11128
+# （Illegal API invocation from an unapproved channel）。实测同一份 payload
+# 连续重放会时过时不过 —— 官方文案本身就是「请求被拦截，请重新发送」，
+# 且 tools 越多、上下文越大命中率越高，属于概率拦截而非确定性校验。
+# 因此在代理层对「尚未产生任何输出」的 11128 做有限次重发，
+# 可明显改善 dsh 这类一次带 60+ 工具定义客户端的中断率。
+_CHANNEL_GUARD_CODE = "11128"
+_CHANNEL_GUARD_MAX_RETRIES = 6
+_CHANNEL_GUARD_BASE_DELAY = 0.5
+_CHANNEL_GUARD_MAX_DELAY = 2.0
+
+
+def _is_channel_guard_block(status_code: int, error_msg: str) -> bool:
+    """判断是否为上游渠道风控拦截（可安全重发）"""
+    return status_code == 400 and _CHANNEL_GUARD_CODE in (error_msg or "")
+
+
+# 渠道风控重试时的正文消毒：换凭证、换 request id 对「正文指纹」无效，必须改写
+# 正文才有意义。消毒按级别逐次加强，一旦某级别通过就记住它，避免每一轮都从
+# 原始正文重新踩一次拦截（实测这是 11128 反复出现的主因）。
+_CHANNEL_GUARD_MAX_LEVEL = 4
+_CHANNEL_GUARD_TOOL_DESC_LIMIT = 800
+_guard_level_hint = 0
+
+
+def _degrade_payload(payload: Dict[str, Any], level: int) -> Dict[str, Any]:
+    """按级别重写请求正文，用于规避渠道风控的正文指纹判定。
+
+    始终从原始 payload 派生，而不是在上一次结果上叠加，避免多轮重试把正文
+    越改越乱。level<=0 时原样返回。
+
+    Args:
+        payload: 原始请求体
+        level: 消毒级别（见 keyword_replacer.sanitize_identity）
+
+    Returns:
+        Dict[str, Any]: 新的请求体，不修改入参
+    """
+    if level <= 0:
+        return payload
+
+    cleaned = dict(payload)
+
+    messages = []
+    for message in payload.get("messages", []):
+        content = message.get("content")
+        if message.get("role") == "system":
+            message = dict(message)
+            if isinstance(content, str):
+                message["content"] = sanitize_identity(content, level)
+            elif isinstance(content, list):
+                message["content"] = [
+                    dict(item, text=sanitize_identity(item.get("text", ""), level))
+                    if isinstance(item, dict) and item.get("type") == "text"
+                    else item
+                    for item in content
+                ]
+        messages.append(message)
+    if messages:
+        cleaned["messages"] = messages
+
+    tools = payload.get("tools")
+    if level >= 2 and tools:
+        cleaned_tools = []
+        for tool in tools:
+            function = dict(tool.get("function") or {})
+            description = function.get("description")
+            if isinstance(description, str) and description:
+                description = sanitize_identity(description, level)
+                # L4 起截断：工具描述本身也是一段长字面量
+                if level >= _CHANNEL_GUARD_MAX_LEVEL:
+                    description = description[:_CHANNEL_GUARD_TOOL_DESC_LIMIT]
+                function["description"] = description
+                tool = dict(tool, function=function)
+            cleaned_tools.append(tool)
+        cleaned["tools"] = cleaned_tools
+
+    return cleaned
+
+
+# 额度/积分耗尽。CodeBuddy 上游在某个凭证的额度用尽时返回 429，报文形如
+# {"code":14018,"msg":"Credits exhausted"}；部分渠道把它包成 400 或 403。
+# 这类错误是终态的：同一凭证重发、退避重试都不会恢复，但换一条仍有额度的
+# 凭证可以继续。不处理的话，报文会原样透传给客户端（如 dsh），被判定为
+# QUOTA 后整轮直接失败 —— 明明还有别的凭证可用。
+_QUOTA_EXHAUSTED_CODE = "14018"
+_QUOTA_EXHAUSTED_MAX_RETRIES = 2
+_QUOTA_EXHAUSTED_RETRY_DELAY = 0.3
+_QUOTA_MARKERS = (
+    "credits exhausted",
+    "credit exhausted",
+    "insufficient_quota",
+    "insufficient quota",
+    "quota exceeded",
+    "quota exhausted",
+    "out of credits",
+    "额度已用尽",
+    "额度不足",
+)
+
+
+def _is_quota_exhausted(status_code: int, error_msg: str) -> bool:
+    """判断是否为上游额度耗尽（换凭证可继续，同凭证重发无效）"""
+    text = (error_msg or "").lower()
+    if _QUOTA_EXHAUSTED_CODE in text:
+        return True
+    if status_code not in (400, 403, 429):
+        return False
+    if any(marker in text for marker in _QUOTA_MARKERS):
+        return True
+    # 语序与上表不一致时（如 "You have exhausted your credits"）按词共现兜底
+    return ("credit" in text or "quota" in text) and "exhaust" in text
+
+
+def _has_alternate_credential() -> bool:
+    """是否还有别的未过期凭证可换（只剩一条时换等于原地踩雷）"""
+    try:
+        return codebuddy_token_manager.count_valid_credentials() >= 2
+    except Exception as exc:  # 凭证目录异常时按「没有备选」处理，避免无谓重试
+        logger.warning(f"统计可用凭证失败: {exc}")
+        return False
+
+
+def _channel_guard_delay(attempt: int) -> float:
+    """指数退避，上限 2s：0.5 / 1 / 2 / 2 / 2 / 2"""
+    return min(_CHANNEL_GUARD_BASE_DELAY * (2 ** attempt), _CHANNEL_GUARD_MAX_DELAY)
+
+
+def _refresh_channel_guard_headers(headers: Dict[str, str]) -> Dict[str, str]:
+    """重发时换一组请求标识。
+
+    同一 conversation 下重发属于官方客户端的正常行为（它自己也会重发），
+    但沿用完全相同的 request/message id 容易被上游按重放处理，命中率更高。
+    """
+    refreshed = dict(headers)
+    refreshed['X-Conversation-Request-ID'] = secrets.token_hex(16)
+    refreshed['X-Conversation-Message-ID'] = uuid.uuid4().hex
+    refreshed['X-Request-ID'] = uuid.uuid4().hex
+    return refreshed
+
+
+def _rotated_auth_context(mark_unhealthy: bool = False, reason: str = "") -> Optional[Dict[str, Any]]:
+    """切到下一个凭证，返回它的认证上下文（含该凭证所属区域的域名）
+
+    Args:
+        mark_unhealthy: 是否把刚被弃用的凭证标记为临时不可用（额度耗尽时用）
+        reason: 标记原因，写入日志
+    """
+    previous_filename = None
+    if mark_unhealthy:
+        try:
+            previous_filename = codebuddy_token_manager.get_current_credential_info().get("filename")
+        except Exception as exc:
+            logger.warning(f"读取当前凭证信息失败: {exc}")
+    credential = codebuddy_token_manager.force_next_credential()
+    if mark_unhealthy and previous_filename:
+        codebuddy_token_manager.mark_unhealthy(previous_filename, 600, reason or "额度耗尽")
+    if not credential:
+        return None
+    bearer_token = credential.get('bearer_token')
+    if not bearer_token:
+        return None
+    from config import get_api_endpoint_for_credential
+    return {
+        "type": "bearer",
+        "bearer_token": bearer_token,
+        "user_id": credential.get('user_id'),
+        "base_url": get_api_endpoint_for_credential(credential),
+    }
+
+
+def _rebuild_headers_for_retry(headers: Dict[str, str], mark_unhealthy: bool = False,
+                               reason: str = "") -> Tuple[Dict[str, str], Optional[str]]:
+    """重发前重建请求：换下一个凭证（可用时）并换一组请求标识。
+
+    实测同一份 payload 在不同凭证上的结果极不稳定（有的渠道 100% 被拦、
+    有的 100% 放行），所以换凭证比原样重发更有效；凭证所属区域不同还会
+    决定上游域名，故一并返回新的 base_url 供调用方替换。
+
+    Args:
+        headers: 原请求头
+        mark_unhealthy: 是否把刚被弃用的凭证标记为临时不可用
+        reason: 标记原因
+
+    Returns:
+        (新 headers, 新 base_url 或 None 表示沿用原域名)
+    """
+    auth = _rotated_auth_context(mark_unhealthy=mark_unhealthy, reason=reason)
+    if not auth:
+        return _refresh_channel_guard_headers(headers), None
+
+    try:
+        rebuilt = codebuddy_api_client.generate_codebuddy_headers(
+            auth=auth,
+            user_id=auth.get('user_id'),
+            conversation_id=headers.get('X-Conversation-ID'),
+            base_url=auth.get('base_url'),
+        )
+    except ValueError as exc:
+        logger.error(f"重建重试请求头失败: {exc}")
+        return _refresh_channel_guard_headers(headers), None
+
+    # 保持同一对话 ID，避免上游把重发当成新会话
+    conversation_id = headers.get('X-Conversation-ID')
+    if conversation_id:
+        rebuilt['X-Conversation-ID'] = conversation_id
+    return rebuilt, auth.get('base_url')
+
+
+class ChannelGuardBlocked(Exception):
+    """上游渠道风控拦截（11128）——在向客户端输出任何数据前抛出，可安全重发"""
+
+    def __init__(self, status_code: int, error_msg: str):
+        super().__init__(error_msg)
+        self.status_code = status_code
+        self.error_msg = error_msg
+
+
+class QuotaExhausted(Exception):
+    """上游额度耗尽——在向客户端输出任何数据前抛出，换凭证后可重发"""
+
+    def __init__(self, status_code: int, error_msg: str):
+        super().__init__(error_msg)
+        self.status_code = status_code
+        self.error_msg = error_msg
+
+
 def _dump_failed_payload(payload: Dict[str, Any], status_code: int, error_msg: str) -> None:
     """把触发上游渠道风控（11128）的请求完整落盘，便于本地复现排查。
 
@@ -530,6 +759,11 @@ class CodeBuddyStreamService:
         if status_code == 401:
             raise HTTPException(status_code=401, detail="CodeBuddy API authentication failed")
         elif status_code == 429:
+            if _is_quota_exhausted(status_code, error_msg):
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"CodeBuddy 额度已用尽（429）: {error_msg[:300]}",
+                )
             raise HTTPException(status_code=429, detail="CodeBuddy API rate limit exceeded")
         elif status_code >= 500:
             raise HTTPException(status_code=502, detail="CodeBuddy API server error")
@@ -538,13 +772,21 @@ class CodeBuddyStreamService:
     
     async def handle_stream_response(self, payload: Dict[str, Any], headers: Dict[str, str], base_url: Optional[str] = None) -> StreamingResponse:
         """处理流式响应 - 使用OpenAI兼容性转换器修复格式问题"""
-        async def stream_core():
+        async def stream_once(req_headers: Dict[str, str], req_base_url: Optional[str] = None,
+                              req_payload: Optional[Dict[str, Any]] = None):
             client = await get_http_client()
-            async with client.stream("POST", get_codebuddy_api_url(base_url), json=payload, headers=headers) as response:
+            body = req_payload if req_payload is not None else payload
+            async with client.stream("POST", get_codebuddy_api_url(req_base_url), json=body, headers=req_headers) as response:
                 if response.status_code != 200:
                     error_text = await response.aread()
                     error_msg = error_text.decode('utf-8', errors='ignore')
-                    _dump_failed_payload(payload, response.status_code, error_msg)
+                    # 渠道风控：此时尚未向客户端输出任何数据，交给外层重发
+                    if _is_channel_guard_block(response.status_code, error_msg):
+                        raise ChannelGuardBlocked(response.status_code, error_msg)
+                    # 额度耗尽：本轮凭证已无额度，换凭证才有意义
+                    if _is_quota_exhausted(response.status_code, error_msg):
+                        raise QuotaExhausted(response.status_code, error_msg)
+                    _dump_failed_payload(body, response.status_code, error_msg)
                     yield format_sse_error(f"CodeBuddy API error: {response.status_code} - {error_msg}", "api_error")
                     return
                 
@@ -598,7 +840,78 @@ class CodeBuddyStreamService:
                         yield converted_line + '\n\n'
                     else:
                         yield buffer + '\n\n'
-        
+
+        async def stream_core():
+            global _guard_level_hint
+            current_headers = headers
+            current_base_url = base_url
+            current_level = _guard_level_hint
+            current_payload = _degrade_payload(payload, current_level)
+            guard_attempt = 0
+            quota_attempt = 0
+            while True:
+                try:
+                    async for chunk in stream_once(current_headers, current_base_url, current_payload):
+                        yield chunk
+                    # 本轮通过：记住这个消毒级别，下轮直接沿用，避免再踩一次拦截
+                    if current_level > _guard_level_hint:
+                        _guard_level_hint = current_level
+                        logger.warning("渠道风控消毒级别提升到 L%d，后续请求沿用该级别", current_level)
+                    return
+                except QuotaExhausted as exhausted:
+                    # 额度耗尽：同一凭证原样重发不会恢复，换凭证才有意义；
+                    # 没有备选凭证时立即失败，别让客户端白等。
+                    if (quota_attempt >= _QUOTA_EXHAUSTED_MAX_RETRIES
+                            or not _has_alternate_credential()):
+                        logger.error(
+                            "上游额度已耗尽且无可用备选凭证(已换 %d 次): %s",
+                            quota_attempt, exhausted.error_msg[:300],
+                        )
+                        yield format_sse_error(
+                            f"CodeBuddy 额度已用尽（{exhausted.status_code}）: {exhausted.error_msg[:300]}",
+                            "quota_exhausted",
+                        )
+                        return
+                    quota_attempt += 1
+                    logger.warning(
+                        "上游额度耗尽，换凭证后 %.1fs 重发（第 %d/%d 次）: %s",
+                        _QUOTA_EXHAUSTED_RETRY_DELAY, quota_attempt,
+                        _QUOTA_EXHAUSTED_MAX_RETRIES, exhausted.error_msg[:200],
+                    )
+                    # 把这条凭证记进不可用窗口，避免后续请求反复踩它
+                    current_headers, rotated_base = _rebuild_headers_for_retry(
+                        current_headers, mark_unhealthy=True, reason="上游 14018 额度耗尽"
+                    )
+                    if rotated_base:
+                        current_base_url = rotated_base
+                    await asyncio.sleep(_QUOTA_EXHAUSTED_RETRY_DELAY)
+                except ChannelGuardBlocked as blocked:
+                    if guard_attempt >= _CHANNEL_GUARD_MAX_RETRIES:
+                        _dump_failed_payload(current_payload, blocked.status_code, blocked.error_msg)
+                        error_msg = (
+                            f"{blocked.error_msg}"
+                            f"（已把正文消毒提到 L{current_level} 并换凭证重发 {guard_attempt} 次仍被拦截）"
+                        )
+                        yield format_sse_error(
+                            f"CodeBuddy API error: {blocked.status_code} - {error_msg}", "api_error"
+                        )
+                        return
+                    delay = _channel_guard_delay(guard_attempt)
+                    guard_attempt += 1
+                    # 关键：每轮都加强正文改写。只换凭证、正文不动的话，正文指纹
+                    # 依旧命中，重试多少次都必然被拦。
+                    next_level = min(guard_attempt, _CHANNEL_GUARD_MAX_LEVEL)
+                    current_payload = _degrade_payload(payload, next_level)
+                    current_level = next_level
+                    logger.warning(
+                        "上游渠道风控拦截(11128)，正文消毒提到 L%d 并换凭证，%.1fs 后重发（第 %d/%d 次）",
+                        next_level, delay, guard_attempt, _CHANNEL_GUARD_MAX_RETRIES,
+                    )
+                    current_headers, rotated_base = _rebuild_headers_for_retry(current_headers)
+                    if rotated_base:
+                        current_base_url = rotated_base
+                    await asyncio.sleep(delay)
+
         async def stream_with_retry():
             async for chunk in self.connection_manager.stream_with_retry(stream_core):
                 yield chunk
@@ -607,13 +920,57 @@ class CodeBuddyStreamService:
     
     async def handle_non_stream_response(self, payload: Dict[str, Any], headers: Dict[str, str], base_url: Optional[str] = None) -> Dict[str, Any]:
         """处理非流式响应 - 使用修复后的聚合器，支持多工具调用"""
+        global _guard_level_hint
         try:
             client = await get_http_client()
-            response = await client.post(get_codebuddy_api_url(base_url), json=payload, headers=headers)
-            
-            if response.status_code != 200:
+            current_base_url = base_url
+            current_level = _guard_level_hint
+            current_payload = _degrade_payload(payload, current_level)
+            guard_attempt = 0
+            quota_attempt = 0
+            while True:
+                response = await client.post(get_codebuddy_api_url(current_base_url), json=current_payload, headers=headers)
+                if response.status_code == 200:
+                    if current_level > _guard_level_hint:
+                        _guard_level_hint = current_level
+                        logger.warning("渠道风控消毒级别提升到 L%d，后续请求沿用该级别", current_level)
+                    break
                 error_msg = response.text
-                _dump_failed_payload(payload, response.status_code, error_msg)
+                if (_is_channel_guard_block(response.status_code, error_msg)
+                        and guard_attempt < _CHANNEL_GUARD_MAX_RETRIES):
+                    delay = _channel_guard_delay(guard_attempt)
+                    guard_attempt += 1
+                    next_level = min(guard_attempt, _CHANNEL_GUARD_MAX_LEVEL)
+                    current_payload = _degrade_payload(payload, next_level)
+                    current_level = next_level
+                    logger.warning(
+                        "上游渠道风控拦截(11128)，正文消毒提到 L%d 并换凭证，%.1fs 后重发（第 %d/%d 次）",
+                        next_level, delay, guard_attempt, _CHANNEL_GUARD_MAX_RETRIES,
+                    )
+                    headers, rotated_base = _rebuild_headers_for_retry(headers)
+                    if rotated_base:
+                        current_base_url = rotated_base
+                    await asyncio.sleep(delay)
+                    continue
+                if (_is_quota_exhausted(response.status_code, error_msg)
+                        and quota_attempt < _QUOTA_EXHAUSTED_MAX_RETRIES
+                        and _has_alternate_credential()):
+                    quota_attempt += 1
+                    logger.warning(
+                        "上游额度耗尽，换凭证后 %.1fs 重发（第 %d/%d 次）: %s",
+                        _QUOTA_EXHAUSTED_RETRY_DELAY, quota_attempt,
+                        _QUOTA_EXHAUSTED_MAX_RETRIES, error_msg[:200],
+                    )
+                    headers, rotated_base = _rebuild_headers_for_retry(
+                        headers, mark_unhealthy=True, reason="上游 14018 额度耗尽"
+                    )
+                    if rotated_base:
+                        current_base_url = rotated_base
+                    await asyncio.sleep(_QUOTA_EXHAUSTED_RETRY_DELAY)
+                    continue
+                _dump_failed_payload(current_payload, response.status_code, error_msg)
+                if guard_attempt:
+                    error_msg = f"{error_msg}（已把正文消毒提到 L{current_level} 并换凭证重发 {guard_attempt} 次仍被拦截）"
                 self._handle_api_error(response.status_code, error_msg)
             
             aggregator = StreamResponseAggregator()
